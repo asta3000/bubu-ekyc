@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { formatDate, formatDateTime } from "@/lib/format";
-import { renderMessage, sendMail } from "@/lib/mail";
+import { appAction, sendToAdmins } from "@/lib/admin-notify";
 import { SANCTION_SOURCES } from "./sources";
 
 // Энэ хугацаанд нэг ч амжилттай (SUCCESS, NO_CHANGE) импорт хийгдээгүй жагсаалтыг
@@ -9,24 +9,7 @@ export const FAILING_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OK_STATUSES = ["SUCCESS", "NO_CHANGE"];
 
-const appUrl = () => (process.env.AUTH_URL ?? "").replace(/\/$/, "");
-const sanctionsPage = () => (appUrl() ? { label: "Хоригийн жагсаалт руу орох", url: `${appUrl()}/managements/sanctions` } : null);
-
-// Идэвхтэй системийн админуудын имэйл
-async function adminEmails() {
-  const admins = await prisma.user.findMany({
-    where: { role: "ADMIN", status: "ACTIVE" },
-    select: { email: true },
-  });
-  return admins.map((admin) => admin.email);
-}
-
-// Админ бүрт тусад нь илгээнэ (бие биенийхээ хаягийг харахгүй). Буцаах: илгээсэн тоо
-async function sendToAdmins(subject, message) {
-  const emails = await adminEmails();
-  const results = await Promise.allSettled(emails.map((to) => sendMail({ to, subject, ...renderMessage(message) })));
-  return results.filter((result) => result.status === "fulfilled").length;
-}
+const sanctionsPage = () => appAction("Хоригийн жагсаалт руу орох", "/managements/sanctions");
 
 // Автомат импортын тайлан. results: [{ source, ok, message }]
 export async function sendImportReport(results) {

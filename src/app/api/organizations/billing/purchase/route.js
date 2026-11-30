@@ -1,6 +1,8 @@
+import { after } from "next/server";
 import { fieldError, parseBody } from "@/lib/api";
 import { requireBillingApi } from "@/lib/billing/access";
 import { CouponError } from "@/lib/billing/coupons";
+import { sendPaymentInvoice } from "@/lib/billing/documents";
 import { PAYMENT_METHODS } from "@/lib/billing/labels";
 import { PaymentError, purchasePackage } from "@/lib/billing/payments";
 import { isQpayConfigured } from "@/lib/billing/qpay";
@@ -36,6 +38,9 @@ export async function POST(request) {
         (subscription.status === "ACTIVE" ? "идэвхжүүлэв" : `авахаар төлбөр үүсгэв (${PAYMENT_METHODS[data.method]})`),
       metadata: { method: data.method, period: data.period, couponCode: data.couponCode, paymentId: payment?.id ?? null },
     });
+    // Төлбөр хүлээгдэж буй бол (QPay, банк) нэхэмжлэхийг хэрэглэгч ба байгууллагын админууд руу
+    // хариуг хүлээлгэлгүй илгээнэ
+    if (payment?.status === "PENDING") after(() => sendPaymentInvoice(payment.id));
     return Response.json(
       { active: subscription.status === "ACTIVE", paymentId: payment?.status === "PENDING" ? payment.id : null },
       { status: 201 },

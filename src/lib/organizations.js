@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { notDeleted } from "@/lib/api";
 import { uniqueCustomerNumber } from "@/lib/customer-number";
@@ -5,6 +6,8 @@ import { grantStarterSubscription } from "@/lib/billing/subscriptions";
 import { findReferralPromo, uniquePromoCode } from "@/lib/promo";
 import { DEFAULT_REFERRAL_RATE } from "@/lib/validations";
 import { logAudit } from "@/lib/audit/log";
+import { appAction, sendToAdmins } from "@/lib/admin-notify";
+import { formatDateTime, personName } from "@/lib/format";
 
 // Устгагдсан байгууллага ч нэрээ хадгалдаг тул нэр давхцаж болно
 export const DUPLICATE_NAME = "Энэ нэртэй байгууллага бүртгэлтэй байна";
@@ -133,5 +136,29 @@ export async function createUserWithOrganization(input, userData, select = { id:
     summary: `"${organization.name}" байгууллагыг бүртгүүлэв`,
     metadata: { ...organization, customerNumber: defaults.customerNumber, referralCode: referralCode ?? null },
   });
+  // Системийн админуудад хариуг хүлээлгэлгүй мэдэгдэнэ (алдаа нь бүртгэлд нөлөөлөхгүй)
+  after(() =>
+    notifyAdminsOfNewOrganization({ ...organization, customerNumber: defaults.customerNumber, referralCode }, userData).catch(
+      (error) => console.error(`[organizations] new organization notice ${organizationId}:`, error.message),
+    ),
+  );
   return { user };
+}
+
+// Шинэ байгууллага бүртгүүлсэн тухай системийн админуудад имэйл
+function notifyAdminsOfNewOrganization(organization, user) {
+  return sendToAdmins(`Шинэ байгууллага бүртгүүлэв: ${organization.name}`, {
+    heading: "Шинэ байгууллага бүртгүүлэв",
+    lines: [
+      `Байгууллага: ${organization.name}`,
+      `Регистрийн дугаар: ${organization.registerNumber}`,
+      `Харилцагчийн дугаар: ${organization.customerNumber}`,
+      `И-мэйл: ${organization.email}`,
+      `Утас: ${organization.phone}`,
+      ...(organization.referralCode ? [`Промо код: ${organization.referralCode}`] : []),
+      `Бүртгүүлсэн: ${personName(user).trim()} (${user.email})`,
+      `Огноо: ${formatDateTime(new Date())}`,
+    ],
+    action: appAction("Байгууллагууд руу орох", "/managements/organizations"),
+  });
 }

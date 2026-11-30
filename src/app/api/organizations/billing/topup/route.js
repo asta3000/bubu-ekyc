@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { fieldError, parseBody } from "@/lib/api";
-import { sendTopupInvoice } from "@/lib/billing/documents";
+import { sendPaymentInvoice } from "@/lib/billing/documents";
 import { requireBillingApi } from "@/lib/billing/access";
 import { PAYMENT_METHODS } from "@/lib/billing/labels";
 import { ContractError, PaymentError, createTopup, minTopupAmount } from "@/lib/billing/payments";
@@ -35,7 +35,7 @@ export async function POST(request) {
       metadata: { method: data.method, reference: payment.reference },
     });
     // Нэхэмжлэхийг хэрэглэгч ба байгууллагын админууд руу хариуг хүлээлгэлгүй илгээнэ
-    after(() => sendTopupInvoice(payment.id));
+    after(() => sendPaymentInvoice(payment.id));
     return Response.json({ paymentId: payment.id }, { status: 201 });
   } catch (err) {
     if (err instanceof ContractError) return Response.json({ error: err.message }, { status: 403 });

@@ -3,7 +3,7 @@ import { uniqueCode } from "@/lib/codes";
 import { formatMoney } from "@/lib/format";
 import { cancelInvoice, createInvoice, isQpayConfigured, paidAmount } from "./qpay";
 import { packageOffer } from "./annual-plan";
-import { sendTopupReceipt } from "./documents";
+import { sendPaymentReceipt } from "./documents";
 import { freePlanBlock } from "./free-plan";
 import { grantReferralReward } from "./referrals";
 import { CONTRACT_REQUIRED_MESSAGE, activateSubscription, contractBlocks, createSubscription } from "./subscriptions";
@@ -237,8 +237,8 @@ export async function completePayment(paymentId, { reviewedById = null } = {}) {
   // Цэнэглэлт (хэтэвчинд мөнгө орсон), багц идэвхжсэн (нэмэлт жагсаалтад идэвхтэй багц
   // шаардлагатай), урамшуулал авсан байгууллагуудын хүлээгдэж буй сунгалтыг шууд хийнэ
   await renewAfter([completed.payment.organizationId, ...completed.referrerIds]);
-  // Хэтэвч цэнэглэгдсэн бол зарлагын баримтыг имэйлээр илгээнэ (алдаа нь төлбөрт нөлөөлөхгүй)
-  if (completed.payment.purpose === "WALLET_TOPUP") await sendTopupReceipt(completed.payment.id);
+  // Хэтэвч цэнэглэгдсэн, багц төлөгдсөн бол зарлагын баримтыг имэйлээр илгээнэ (алдаа нь төлбөрт нөлөөлөхгүй)
+  await sendPaymentReceipt(completed.payment.id);
   return true;
 }
 

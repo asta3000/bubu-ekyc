@@ -327,11 +327,12 @@ export async function sendDocument(type, payment) {
   return to;
 }
 
-// Автомат илгээлт (хэтэвч цэнэглэх үед). Алдаа нь төлбөрийн урсгалыг зогсоохгүй (лог л үлдээнэ).
+// Автомат илгээлт (хэтэвч цэнэглэх, багц худалдаж авах үед). Хэтэвчээр төлсөн гүйлгээнд баримт
+// гарахгүй (documentAvailable). Алдаа нь төлбөрийн урсгалыг зогсоохгүй (лог л үлдээнэ).
 async function sendAutomatic(paymentId, type) {
   try {
     const payment = await loadPaymentDocument(paymentId);
-    if (!payment || payment.purpose !== "WALLET_TOPUP" || !documentAvailable(payment, type)) return false;
+    if (!payment || !documentAvailable(payment, type)) return false;
     if (type === "invoice" && payment.status !== "PENDING") return false;
     return (await sendDocument(type, payment)).length > 0;
   } catch (error) {
@@ -340,6 +341,6 @@ async function sendAutomatic(paymentId, type) {
   }
 }
 
-export const sendTopupInvoice = (paymentId) => sendAutomatic(paymentId, "invoice");
+export const sendPaymentInvoice = (paymentId) => sendAutomatic(paymentId, "invoice");
 
-export const sendTopupReceipt = (paymentId) => sendAutomatic(paymentId, "receipt");
+export const sendPaymentReceipt = (paymentId) => sendAutomatic(paymentId, "receipt");
