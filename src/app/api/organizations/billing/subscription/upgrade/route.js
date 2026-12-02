@@ -3,6 +3,7 @@ import { requireBillingAdminApi, requireBillingApi } from "@/lib/billing/access"
 import { PlanChangeError, cancelUpgrade, orderUpgrade } from "@/lib/billing/plan-changes";
 import { formatDate, formatMoney } from "@/lib/format";
 import { planChangeSchema } from "@/lib/validations";
+import { consentGate } from "@/lib/terms";
 import { logAudit } from "@/lib/audit/log";
 
 // Жилийн багцыг илүү үнэтэй багц руу ахиулах захиалга: үлдсэн сарын зөрүүг хэтэвчнээс барьж,
@@ -14,9 +15,18 @@ export async function POST(request) {
 
   const { data, error: invalid } = await parseBody(request, planChangeSchema);
   if (invalid) return invalid;
+  const gate = await consentGate({
+    organizationId: organization.id,
+    packageId: data.packageId,
+    accepted: data.consents,
+    user: session.user,
+    context: "upgrade",
+  });
+  if (gate.response) return gate.response;
 
   try {
     const upgrade = await orderUpgrade({ organizationId: organization.id, userId: session.user.id, packageId: data.packageId });
+    await gate.record();
     const when = formatDate(upgrade.effectiveAt);
     await logAudit({
       action: "billing.upgrade_order",

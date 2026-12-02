@@ -9,11 +9,13 @@ import {
   serviceAllowance,
   usageErrorResponse,
 } from "@/lib/billing/usage";
+import { renewDue } from "@/lib/billing/renewals";
 import { includesQuota } from "@/lib/billing/services";
 import { formatMoney } from "@/lib/format";
 import { requireOrganizationApi } from "@/lib/organization-access";
 import { BATCH_MAX_SIZE, parseBatchFile } from "@/lib/screening/batch";
 import { findMatches, withEntryDetails } from "@/lib/screening/matcher";
+import { MATCHING_SOURCE_LABELS, pickMatchingValues, resolveMatchingConfig } from "@/lib/screening/matching-settings";
 import { fieldErrors, matchSchema, nameOrIdentifier } from "@/lib/validations";
 import { logAudit } from "@/lib/audit/log";
 
@@ -88,6 +90,11 @@ export async function POST(request) {
   // зэрэг ч хэтрэхгүй. Ашиглах боломжгүй болмогц (хэтэвч дуусах г.м.) шинэ мөр эхлүүлэхгүй.
   const results = [];
   let usageError = null;
+  // Хугацаа нь дууссан багцын сунгалтыг мөр бүрт биш эхэнд нэг удаа шалгана
+  if (organization) await renewDue(organization.id);
+  // Байгууллагын сонгосон онооны тохиргоо (бүх мөрөнд нэг)
+  const matching = await resolveMatchingConfig(organization?.id);
+  const matchingValues = pickMatchingValues(matching.config);
   let next = 0;
 
   const screen = async ({ row, query }) => {
@@ -98,17 +105,24 @@ export async function POST(request) {
         service: "SANCTION_SCREENING",
         userId: session.user.id,
         payOverage,
+        skipRenew: true,
       });
     } catch (err) {
-      if (!(err instanceof UsageError)) throw err;
-      usageError ??= err;
-      errors.push({ row, name: query.name ?? query.identifier, message: `Тулгаагүй: ${err.message}` });
+      // Төлбөрийн шалтгаан (тоо, хэтэвч дуусах г.м.) бол цааш тулгахгүй. Бусад алдаа (өгөгдлийн
+      // сангийн түр саатал г.м.) зөвхөн тэр мөрийг амжилтгүй болгож, бусад мөрийг үргэлжлүүлнэ.
+      if (err instanceof UsageError) {
+        usageError ??= err;
+        errors.push({ row, name: query.name ?? query.identifier, message: `Тулгаагүй: ${err.message}` });
+      } else {
+        console.error("[match/batch] usage", err);
+        errors.push({ row, name: query.name ?? query.identifier, message: "Тулгаагүй: түр алдаа гарсан, дахин оролдоно уу (төлбөр хасагдаагүй)" });
+      }
       return;
     }
 
     try {
       const matches = await withEntryDetails(
-        await findMatches({ ...query, ...options.data, sources, organizationId: customOrganizationId }),
+        await findMatches({ ...query, ...options.data, sources, organizationId: customOrganizationId, config: matching.config }),
       );
       const screening = await prisma.screening.create({
         data: {
@@ -121,10 +135,13 @@ export async function POST(request) {
           matchCount: matches.length,
           topScore: matches[0]?.score ?? 0,
           results: matches,
+          matchingSource: matching.source,
+          matchingConfig: matchingValues,
         },
         select: { id: true },
       });
-      await attachUsage(usage, screening.id);
+      // Тулгалт хадгалагдсан тул холбох алдаа үр дүнг (төлбөрийг буцааж) хүчингүй болгохгүй
+      await attachUsage(usage, screening.id).catch((err) => console.error("[match/batch] attach", err));
       results.push({ row, name: query.name ?? query.identifier, screeningId: screening.id, matchCount: matches.length, topScore: matches[0]?.score ?? 0 });
     } catch (err) {
       // Тулгалт хийгдээгүй тул ашиглалтыг буцааж, бусад мөрийг үргэлжлүүлнэ
@@ -134,8 +151,17 @@ export async function POST(request) {
     }
   };
 
+  // screen() алдааг өөрөө бүртгэдэг ч гэнэтийн алдаа бүх хүсэлтийг (бусад мөрийн үр дүнг) унагахгүй
   const worker = async () => {
-    while (!usageError && next < rows.length) await screen(rows[next++]);
+    while (!usageError && next < rows.length) {
+      const item = rows[next++];
+      try {
+        await screen(item);
+      } catch (err) {
+        console.error("[match/batch]", err);
+        errors.push({ row: item.row, name: item.query.name ?? item.query.identifier, message: "Тулгалт амжилтгүй болсон" });
+      }
+    }
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, rows.length) }, worker));
 
@@ -151,9 +177,10 @@ export async function POST(request) {
     action: "screening.batch",
     actor: session.user,
     organizationId: organization?.id ?? null,
-    summary: `"${file.name}" файлаар ${results.length} мөр тулгав (${matched} мөрт тохирол${errors.length ? `, ${errors.length} алдаатай` : ""})`,
+    summary: `"${file.name}" файлаар ${results.length} мөр тулгав (${matched} мөрт тохирол${errors.length ? `, ${errors.length} алдаатай` : ""}; ${MATCHING_SOURCE_LABELS[matching.source]})`,
     metadata: {
       fileName: file.name,
+      matchingSource: matching.source,
       sources,
       threshold: options.data.threshold,
       screeningIds: results.map((item) => item.screeningId),

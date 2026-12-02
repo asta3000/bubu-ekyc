@@ -9,7 +9,8 @@
     "sync": "npx prisma db push && npx prisma generate",
     "make-admin": "node scripts/make-admin.mjs",
     "postinstall": "prisma generate",
-    "backfill-customer-numbers": "node scripts/backfill-customer-numbers.mjs"
+    "backfill-customer-numbers": "node scripts/backfill-customer-numbers.mjs",
+    "publish-documents": "node scripts/publish-documents.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.0",

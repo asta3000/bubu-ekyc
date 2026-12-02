@@ -6,9 +6,16 @@ import { annualPlanSettings, packageOffer } from "./annual-plan";
 import { freePlanBlock } from "./free-plan";
 import { rollAnnualPeriod } from "./plan-changes";
 import { annualTerms } from "./services";
-import { LOCKED_TRANSACTION, hasPendingPurchase, uniqueReference } from "./payments";
-import { activateSubscription, activeSubscription, cancelPendingUpgrades, contractBlocks, createSubscription } from "./subscriptions";
-import { changeBalance, consumeHeldFunds, getWallet, lockWallet } from "./wallet";
+import { LOCKED_TRANSACTION, hasPendingPurchase, payFromHeld, recordWalletPayment } from "./payments";
+import {
+  activateSubscription,
+  activeSubscription,
+  cancelPendingUpgrades,
+  contractBlocks,
+  createSubscription,
+  releaseDowngrade,
+} from "./subscriptions";
+import { changeBalance, getWallet, lockWallet } from "./wallet";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -39,8 +46,11 @@ export async function renewExpiredSubscription(organizationId) {
     // Сунгалтаар хэрэгжих ахиулах захиалгын барьсан дүнг буцаана
     const releaseUpgrade = (description) =>
       cancelPendingUpgrades(tx, organizationId, description, { subscriptionId: previous.id });
+    // Бууруулах захиалгын барьсан дүнг буцаана
+    const releaseHeldDowngrade = (description) => releaseDowngrade(tx, previous, description);
     const endWithoutRenewal = async () => {
       await releaseUpgrade("Багц сунгагдаагүй тул ахиулах захиалгыг цуцалж барьсныг буцаав");
+      await releaseHeldDowngrade("Багц сунгагдаагүй тул бууруулах захиалгыг цуцалж барьсныг буцаав");
       await end();
       return null;
     };
@@ -64,22 +74,7 @@ export async function renewExpiredSubscription(organizationId) {
       if (offer && !contractBlocks(offer, organization)) {
         await end();
         const subscription = await createSubscription({ ...offer, basePrice: upgrade.annualPrice }, organizationId, tx);
-        await consumeHeldFunds(tx, { organizationId, amount: upgrade.amount });
-        if (upgrade.amount > 0) {
-          await tx.payment.create({
-            data: {
-              organizationId,
-              createdById: upgrade.createdById,
-              purpose: "PACKAGE_PURCHASE",
-              method: "WALLET",
-              status: "PAID",
-              amount: upgrade.amount,
-              subscriptionId: subscription.id,
-              reference: await uniqueReference(),
-              paidAt: now,
-            },
-          });
-        }
+        await payFromHeld(tx, { organizationId, subscriptionId: subscription.id, amount: upgrade.amount, createdById: upgrade.createdById });
         // activateSubscription хүлээгдэж буй захиалгуудыг цуцалдаг тул түүнээс өмнө хэрэгжсэн болгоно
         await tx.packageUpgrade.update({ where: { id: upgrade.id }, data: { status: "APPLIED", appliedAt: now } });
         const renewed = await activateSubscription(tx, subscription.id);
@@ -90,8 +85,10 @@ export async function renewExpiredSubscription(organizationId) {
       await releaseUpgrade("Ахиулах багц боломжгүй болсон тул захиалгыг цуцалж барьсныг буцаав");
     }
 
-    // Бууруулах захиалгатай бол хямд багц руу (жилээр) сунгана
+    // Бууруулах захиалгатай бол хямд багц руу (жилээр) сунгана. Захиалахдаа барьсан бол
+    // (nextPackageAmount) барьсан дүнгээр, хуучин захиалгад үлдэгдлээс суутгана.
     const renewalPackageId = previous.nextPackageId ?? previous.packageId;
+    const held = previous.nextPackageId ? previous.nextPackageAmount : null;
     const base = renewalPackageId
       ? await tx.package.findFirst({ where: { id: renewalPackageId, status: "ACTIVE" }, include: { items: true } })
       : null;
@@ -101,8 +98,17 @@ export async function renewExpiredSubscription(organizationId) {
     // Багц гэрээ шаарддаг болсон бол гэрээгүй байгууллагад, үнэгүй багцын сунгалтын эрх
     // дууссан бол сунгахгүй
     if (!pkg || contractBlocks(pkg, organization) || (await freePlanBlock(pkg, organizationId, tx))) {
+      await releaseHeldDowngrade("Бууруулах багц боломжгүй болсон тул захиалгыг цуцалж барьсныг буцаав");
       await end();
       return null;
+    }
+    if (held !== null && held !== undefined) {
+      await end();
+      await tx.subscription.update({ where: { id: previous.id }, data: { nextPackageAmount: null } });
+      const subscription = await createSubscription({ ...pkg, basePrice: held }, organizationId, tx);
+      await payFromHeld(tx, { organizationId, subscriptionId: subscription.id, amount: held });
+      const renewed = await activateSubscription(tx, subscription.id);
+      return { ...renewed, price: held };
     }
     const wallet = await getWallet(organizationId, tx);
     if (wallet.balance < pkg.basePrice) return null;
@@ -110,18 +116,7 @@ export async function renewExpiredSubscription(organizationId) {
     await end();
     const subscription = await createSubscription(pkg, organizationId, tx);
     if (pkg.basePrice > 0) {
-      const payment = await tx.payment.create({
-        data: {
-          organizationId,
-          purpose: "PACKAGE_PURCHASE",
-          method: "WALLET",
-          status: "PAID",
-          amount: pkg.basePrice,
-          subscriptionId: subscription.id,
-          reference: await uniqueReference(),
-          paidAt: now,
-        },
-      });
+      const payment = await recordWalletPayment(tx, { organizationId, subscriptionId: subscription.id, amount: pkg.basePrice });
       await changeBalance(tx, {
         organizationId,
         amount: -pkg.basePrice,
@@ -168,6 +163,7 @@ export async function awaitingRenewal(organizationId) {
         packageName: true,
         expiresAt: true,
         annual: true,
+        nextPackageAmount: true,
         package: { select: { name: true, basePrice: true, durationDays: true, status: true } },
         nextPackage: { select: { name: true, basePrice: true, durationDays: true, status: true } },
       },
@@ -179,8 +175,10 @@ export async function awaitingRenewal(organizationId) {
   // (renewExpiredSubscription-тэй ижил)
   const target = expired?.nextPackage ?? expired?.package;
   const annual = expired?.annual && target ? annualTerms(target, await annualPlanSettings()) : null;
+  // Бууруулах захиалгын дүнг барьсан бол хэтэвч хүлээхгүй (дараагийн шалгалтаар шууд сунгагдана)
+  const heldDowngrade = Boolean(expired?.nextPackage) && expired.nextPackageAmount !== null;
   const subscription =
-    target?.status === "ACTIVE"
+    target?.status === "ACTIVE" && !heldDowngrade
       ? {
           packageName: expired.nextPackage ? target.name : expired.packageName,
           expiresAt: expired.expiresAt,

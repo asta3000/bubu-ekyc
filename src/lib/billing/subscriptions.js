@@ -1,5 +1,7 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requiresContract } from "./services";
+import { saveConsents } from "@/lib/consents";
 import { lockWallet, releaseFunds } from "./wallet";
 
 // Одоо хүчинтэй багц (ACTIVE, хугацаа дуусаагүй) үйлчилгээнүүдтэйгээ
@@ -66,16 +68,23 @@ export async function activateSubscription(tx, subscriptionId) {
   if (subscription.status !== "PENDING") return subscription;
 
   const now = new Date();
-  // Солигдож буй багцын хүлээгдэж буй ахиулах захиалгыг цуцалж, барьсан мөнгийг буцаана
+  // Солигдож буй багцын хүлээгдэж буй ахиулах, бууруулах захиалгыг цуцалж, барьсан мөнгийг буцаана
   await cancelPendingUpgrades(tx, subscription.organizationId, "Өөр багц идэвхжсэн тул ахиулах захиалга цуцлагдав");
+  const replaced = await tx.subscription.findMany({
+    where: { organizationId: subscription.organizationId, status: "ACTIVE", nextPackageId: { not: null } },
+  });
+  for (const previous of replaced) {
+    await releaseDowngrade(tx, previous, "Өөр багц идэвхжсэн тул бууруулах захиалга цуцлагдав");
+  }
   await tx.subscription.updateMany({
     where: { organizationId: subscription.organizationId, status: "ACTIVE" },
     data: { status: "ENDED", expiresAt: now },
   });
-  return tx.subscription.update({
+  const activated = await tx.subscription.update({
     where: { id: subscriptionId },
     data: {
       status: "ACTIVE",
+      pendingConsents: Prisma.DbNull,
       startsAt: now,
       periodStartsAt: subscription.annual ? now : null,
       expiresAt: subscription.durationDays
@@ -83,6 +92,9 @@ export async function activateSubscription(tx, subscriptionId) {
         : null,
     },
   });
+  // Төлбөр хүлээж байх үед өгсөн нөхцлийн зөвшөөрлийг одоо (төлбөр баталгаажсан) бүртгэнэ
+  await saveConsents(tx, subscription.organizationId, subscription.pendingConsents);
+  return activated;
 }
 
 // Гэрээ шаардахгүй, суурь үнэ нь хамгийн бага идэвхтэй багц (гэрээгүй байгууллагын багц)
@@ -112,6 +124,17 @@ export const CONTRACT_REQUIRED_MESSAGE = "Гэрээ байгуулаагүй б
 export async function subscribedServices(organizationId) {
   const subscription = await activeSubscription(organizationId);
   return subscription?.items.map((item) => item.service) ?? [];
+}
+
+// Бууруулах захиалгыг цуцалж барьсан дүнг (байвал) үлдэгдэлд буцаана. Transaction (tx) дотор,
+// хэтэвч түгжигдсэн үед дуудна. subscription: { id, organizationId, nextPackageId, nextPackageAmount }.
+// Буцаах: буцаасан дүн
+export async function releaseDowngrade(tx, subscription, description, { userId = null } = {}) {
+  if (!subscription.nextPackageId) return 0;
+  const amount = subscription.nextPackageAmount ?? 0;
+  await tx.subscription.update({ where: { id: subscription.id }, data: { nextPackageId: null, nextPackageAmount: null } });
+  if (amount > 0) await releaseFunds(tx, { organizationId: subscription.organizationId, amount, description, userId });
+  return amount;
 }
 
 // Байгууллагын хүлээгдэж буй ахиулах захиалгуудыг цуцалж барьсан дүнг үлдэгдэлд буцаана.

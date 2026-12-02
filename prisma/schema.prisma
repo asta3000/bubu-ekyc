@@ -45,6 +45,9 @@ model Organization {
   // Бүртгүүлэхдээ ашигласан (өөр байгууллагын) промо код. Урамшуулал түүний эзэнд очно.
   referralPromoId String?
   logo            String?
+  // Байгууллагын админы "Гэрээ татах"-д бөглөсөн мэдээлэл (src/lib/contract.js-ийн CONTRACT_FIELDS).
+  // Нөхцөл, бодлогын PDF-ийн гарын үсгийн хэсэгт мөн ашиглана.
+  contractDetails Json?
   status          STATUS   @default(ACTIVE)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -68,6 +71,8 @@ model Organization {
   referralPromo         Promo?                 @relation("Referral", fields: [referralPromoId], references: [id], onDelete: SetNull)
   referralRewardsEarned ReferralReward[]       @relation("ReferralEarned")
   referralRewardsPaid   ReferralReward[]       @relation("ReferralPaid")
+  documentConsents      DocumentConsent[]
+  matchingSetting       OrganizationMatchingSetting?
 
   @@index([operationId])
   @@index([registerNumber])
@@ -95,7 +100,7 @@ model User {
   lastName        String
   contact         String
   isEmailVerified Boolean   @default(false)
-  // Хамгийн сүүлд зөвшөөрсөн үйлчилгээний нөхцөлийн хувилбар (src/content/terms.md-ийн version)
+  // Хуучин нэг удаагийн зөвшөөрөл. Одоо байгууллагын DocumentConsent-д хувилбараар хадгална.
   termsVersion    String?
   termsAcceptedAt DateTime?
   password        String?
@@ -116,6 +121,7 @@ model User {
   paymentsCreated  Payment[]              @relation("PaymentCreatedBy")
   paymentsReviewed Payment[]              @relation("PaymentReviewedBy")
   sanctionLists    SanctionList[]
+  documentConsents DocumentConsent[]
   // Байгууллагын хэрэглэгч аль байгууллагад харьяалагдахыг админ /managements/users-ээс тохируулна
   organization     Organization?          @relation(fields: [organizationId], references: [id])
 
@@ -304,6 +310,10 @@ model Screening {
   identifier     String?
   sources        SANCTION_SOURCE[]
   threshold      Int
+  // Тулгалтад ашигласан онооны тохиргоо: SYSTEM (системийн админы) | ORGANIZATION (байгууллагын өөрийн)
+  matchingSource String?
+  // Тухайн үеийн онооны утгууд (src/lib/screening/config.js-ийн MATCHING_FIELDS)
+  matchingConfig Json?
   // Үр дүн
   matchCount     Int
   topScore       Int
@@ -490,9 +500,26 @@ model Package {
   updatedAt        DateTime @updatedAt
 
   items                 PackageItem[]
+  priceChanges          PackagePriceChange[]
   subscriptions         Subscription[]
   nextForSubscriptions  Subscription[]   @relation("SubscriptionNextPackage")
   upgrades              PackageUpgrade[]
+}
+
+// Багцын суурь үнийн өөрчлөлт. Админ байгууллагын админуудад мэдээлэх хүртэл notifiedAt хоосон;
+// мэдээлэхэд мэдээлээгүй бүх өөрчлөлтийг нэг имэйлд багтаана (src/lib/billing/price-changes.js).
+model PackagePriceChange {
+  id          String    @id @default(cuid())
+  packageId   String
+  oldPrice    Int
+  newPrice    Int
+  createdById String?
+  createdAt   DateTime  @default(now())
+  notifiedAt  DateTime?
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@index([notifiedAt])
 }
 
 // Багц дахь үйлчилгээ: суурь үнэд багтах тоо ба задгай үнэ
@@ -568,6 +595,12 @@ model Subscription {
   autoRenew      Boolean             @default(true)
   // Жилийн хугацаа дуусахад шилжих хямд багц (бууруулах захиалга)
   nextPackageId  String?
+  // Бууруулах захиалгад хэтэвчнээс барьсан дүн (шилжих багцын жилийн үнэ). Сунгахад зарцуулж, захиалга
+  // цуцлагдвал буцаана. null бол барьдаггүй байх үеийн хуучин захиалга (сунгах үед үлдэгдлээс суутгана).
+  nextPackageAmount Int?
+  // Төлбөр хүлээж буй (QPay, банк) худалдан авалтад хэрэглэгчийн зөвшөөрсөн нөхцлүүд. Багц идэвхжихэд
+  // (төлбөр баталгаажихад) DocumentConsent болгон бүртгэнэ: [{ key, version, userId, context, ip, userAgent, acceptedAt }]
+  pendingConsents Json?
   status         SUBSCRIPTION_STATUS @default(PENDING)
   startsAt       DateTime?
   expiresAt      DateTime?
@@ -820,6 +853,18 @@ model MatchingSetting {
   updatedAt   DateTime @updatedAt
 }
 
+// Байгууллагын өөрийн онооны тохиргоо (ORG_ADMIN /organizations/settings). useOwn false бол системийн
+// тохиргоог ашиглаж, хадгалсан утгууд идэвхгүй (харагдах боловч үйлчлэхгүй) хэвээр үлдэнэ.
+// Утгагүй үгс (stopWords) үргэлж системийнх.
+model OrganizationMatchingSetting {
+  organizationId String       @id
+  useOwn         Boolean      @default(false)
+  config         Json
+  updatedById    String?
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
 // Санал болголтын урамшуулал: санал болгосон байгууллагын QPay/банкаар орж ирсэн төлбөр
 // бүрээс. level 1: промо кодын эзэнд промо кодын хувиар, level 2: түүнийг урьсан
 // байгууллагад системийн тохиргооны хувиар. Нэг төлбөрөөс шат бүрт нэг л удаа.
@@ -881,11 +926,49 @@ model AuditLog {
 
 // Системд харуулах баримтууд (үйлчилгээний нөхцөл, нууцлалын бодлого, гарын авлага). Админ
 // /managements/content-оос засна. Мөр байхгүй бол src/content/<key>.md-ийн анхны агуулгыг харуулна.
-// version нь нөхцөл, бодлогын хувилбар: өөрчлөгдвөл хэрэглэгчээс дахин зөвшөөрөл авна.
+// version нь нөхцөл, бодлогын одоогийн хувилбар: өөрчлөгдвөл байгууллагаас дахин зөвшөөрөл авна.
 model ContentDocument {
   key         String   @id
   markdown    String
   version     String?
   updatedById String?
   updatedAt   DateTime @updatedAt
+}
+
+// Нөхцөл, бодлогын хувилбар бүрийн агуулга. Админ хадгалахдаа байгууллагын админуудад илгээвэл шинэ
+// хувилбар үүснэ; илгээхгүй хадгалбал одоогийн хувилбарын агуулгыг засна. Зөвшөөрлийн PDF-д ашиглана.
+model DocumentVersion {
+  id            String    @id @default(cuid())
+  key           String
+  version       String
+  markdown      String
+  publishedById String?
+  // Байгууллагын админуудад илгээсэн огноо, илгээсэн имэйлийн тоо (скриптээр нийтэлсэн бол null)
+  notifiedAt    DateTime?
+  notifiedCount Int?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([key, version])
+}
+
+// Байгууллагын нэрийн өмнөөс хэрэглэгчийн өгсөн зөвшөөрөл: баримтын (terms, privacy) тодорхой хувилбарт.
+// Хувилбар шинэчлэгдвэл дахин зөвшөөрнө (src/lib/terms.js).
+model DocumentConsent {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  key            String
+  version        String
+  // Зөвшөөрөл авсан үйлдэл: purchase | upgrade | downgrade | auto_renew | prompt
+  context        String?
+  ip             String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, key, version])
+  @@index([organizationId, createdAt])
 }

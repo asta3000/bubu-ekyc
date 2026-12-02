@@ -7,6 +7,7 @@ import { Modal } from "@/components/Modals";
 import { Cell, Table } from "@/components/Tables";
 import { BILLABLE_SERVICES, includesQuota, requiresContract, serviceName } from "@/lib/billing/services";
 import { formatMoney } from "@/lib/format";
+import { Button } from "@/components/Buttons";
 import { FormActions, RowActions, StatusBadge, StatusSelect, Toolbar, useSubmit } from "../_components/ui";
 
 const API = "/api/managements/packages";
@@ -44,8 +45,9 @@ const ServiceRow = ({ service, item }) => {
 };
 
 // pkg өгвөл засна, үгүй бол шинээр үүсгэнэ
-const PackageForm = ({ pkg, onDone }) => {
-  const { errors, pending, submit } = useSubmit();
+// onSaved(result): хадгалсны дараах серверийн хариу (үнийн өөрчлөлт мэдээлэх эсэхийг асуухад)
+const PackageForm = ({ pkg, onDone, onSaved }) => {
+  const { errors, pending, send } = useSubmit();
   const [basePrice, setBasePrice] = useState(String(pkg?.basePrice ?? ""));
 
   const handleSubmit = async (event) => {
@@ -64,8 +66,10 @@ const PackageForm = ({ pkg, onDone }) => {
         unitPrice: form.get(`unitPrice.${service}`),
       })),
     };
-    const ok = pkg ? await submit(`${API}/${pkg.id}`, "PATCH", data) : await submit(API, "POST", data);
-    if (ok) onDone();
+    const result = pkg ? await send(`${API}/${pkg.id}`, "PATCH", data) : await send(API, "POST", data);
+    if (!result.ok) return;
+    onDone();
+    onSaved?.(result);
   };
 
   return (
@@ -124,10 +128,36 @@ const PackageForm = ({ pkg, onDone }) => {
   );
 };
 
-const PackagesManager = ({ packages }) => {
+const noticeLine = (pkg) => `"${pkg.name}": ${formatMoney(pkg.oldPrice)} → ${formatMoney(pkg.newPrice)}`;
+
+// priceNotices: байгууллагын админуудад мэдээлээгүй үнийн өөрчлөлттэй багцууд
+const PackagesManager = ({ packages, priceNotices }) => {
   const [modal, setModal] = useState(null);
-  const { errors, pending, submit } = useSubmit();
+  const { errors, success, pending, submit } = useSubmit();
   const close = () => setModal(null);
+
+  const notify = () => submit(`${API}/price-notices`, "POST");
+
+  // Үнэ өөрчлөгдсөн бол мэдээлээгүй бүх өөрчлөлтийг нэг мэдээлэлд багтааж илгээх эсэхийг асууна
+  const afterSave = async ({ priceChanged, priceNotices: notices = [], repriced }) => {
+    const lines = [];
+    if (repriced?.adjusted) lines.push(`${repriced.adjusted} ахиулах захиалгын барьсан дүнг шинэ үнээр дахин тооцлоо.`);
+    if (repriced?.cancelled) lines.push(`${repriced.cancelled} ахиулах, бууруулах захиалга шинэ үнээр боломжгүй тул цуцлагдаж, барьсан дүн буцлаа.`);
+    if (!priceChanged || !notices.length) {
+      if (lines.length) window.alert(lines.join("\n"));
+      return;
+    }
+    const message = [
+      ...lines,
+      lines.length ? "" : null,
+      "Багцын үнийн өөрчлөлтийг байгууллагын админуудад (ORG_ADMIN) имэйлээр мэдээлэх үү?",
+      "Мэдээлээгүй бүх өөрчлөлт нэг мэдээлэлд багтана:",
+      ...notices.map(noticeLine),
+      "",
+      "Cancel дарвал дараа энэ хуудаснаас мэдээлж болно.",
+    ].filter((line) => line !== null);
+    if (window.confirm(message.join("\n"))) await notify();
+  };
 
   const remove = async (pkg) => {
     const message = `"${pkg.name}" багцыг устгах уу? Худалдаж авсан байгууллагуудын багц хэвээр үлдэнэ.`;
@@ -137,7 +167,24 @@ const PackagesManager = ({ packages }) => {
   return (
     <div className="space-y-4">
       <Toolbar onCreate={() => setModal({ pkg: null })} createLabel="Шинэ багц" />
-      <Message error={errors.form} />
+      <Message error={errors.form} success={success} />
+      {priceNotices.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <div>
+            <p className="font-medium">Байгууллагын админуудад мэдээлээгүй үнийн өөрчлөлт</p>
+            {priceNotices.map((pkg) => (
+              <p key={pkg.id}>{noticeLine(pkg)}</p>
+            ))}
+          </div>
+          <Button
+            variant="primary"
+            disabled={pending}
+            onClick={() => window.confirm("Эдгээр үнийн өөрчлөлтийг нэг имэйлээр байгууллагын админуудад мэдээлэх үү?") && notify()}
+          >
+            Мэдээлэх
+          </Button>
+        </div>
+      )}
       {packages.length === 0 ? (
         <EmptyState>Багц үүсгээгүй байна</EmptyState>
       ) : (
@@ -175,7 +222,7 @@ const PackagesManager = ({ packages }) => {
       )}
 
       <Modal open={Boolean(modal)} onClose={close} title={modal?.pkg ? "Багц засах" : "Шинэ багц"} className="max-w-2xl">
-        <PackageForm pkg={modal?.pkg} onDone={close} />
+        <PackageForm pkg={modal?.pkg} onDone={close} onSaved={afterSave} />
       </Modal>
     </div>
   );

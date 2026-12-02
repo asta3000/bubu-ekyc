@@ -4,6 +4,7 @@ import { allowedSources, lockedSourcesError } from "@/lib/billing/addons";
 import { UsageError, attachUsage, consumeService, refundUsage, usageErrorResponse } from "@/lib/billing/usage";
 import { requireOrganizationApi } from "@/lib/organization-access";
 import { findMatches, withEntryDetails } from "@/lib/screening/matcher";
+import { MATCHING_SOURCE_LABELS, pickMatchingValues, resolveMatchingConfig } from "@/lib/screening/matching-settings";
 import { matchRequestSchema } from "@/lib/validations";
 import { logAudit } from "@/lib/audit/log";
 
@@ -42,7 +43,11 @@ export async function POST(request) {
   }
 
   try {
-    const results = await withEntryDetails(await findMatches({ ...query, organizationId: customOrganizationId }));
+    // Байгууллага өөрийн онооны тохиргоог сонгосон бол түүгээр, эс бөгөөс системийнхээр
+    const matching = await resolveMatchingConfig(organization?.id);
+    const results = await withEntryDetails(
+      await findMatches({ ...query, organizationId: customOrganizationId, config: matching.config }),
+    );
     const screening = await prisma.screening.create({
       data: {
         ...query,
@@ -53,6 +58,8 @@ export async function POST(request) {
         matchCount: results.length,
         topScore: results[0]?.score ?? 0,
         results,
+        matchingSource: matching.source,
+        matchingConfig: pickMatchingValues(matching.config),
       },
       select: { id: true },
     });
@@ -62,8 +69,8 @@ export async function POST(request) {
       actor: session.user,
       organizationId: organization?.id ?? null,
       entity: { type: "Screening", id: screening.id },
-      summary: `"${query.name ?? `№ ${query.identifier}`}"-г тулгав: ${results.length ? `${results.length} тохирол, дээд оноо ${results[0].score}` : "тохиролгүй"}`,
-      metadata: { sources: query.sources, threshold: query.threshold, charge: usage?.charge ?? null },
+      summary: `"${query.name ?? `№ ${query.identifier}`}"-г тулгав: ${results.length ? `${results.length} тохирол, дээд оноо ${results[0].score}` : "тохиролгүй"} (${MATCHING_SOURCE_LABELS[matching.source]})`,
+      metadata: { sources: query.sources, threshold: query.threshold, charge: usage?.charge ?? null, matchingSource: matching.source },
     });
     return Response.json({ id: screening.id, results });
   } catch (err) {

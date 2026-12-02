@@ -1,7 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { maxBonus } from "./config";
 import { countryNames } from "./countries";
-import { getMatchingConfig } from "./matching-settings";
 import { getCustomEntries, getSanctionsIndex, identifierKey, parseBirthDates } from "./sanctions-index";
 import { nameScore, prepareName, transliterations } from "./text";
 
@@ -32,10 +31,9 @@ const hasIdentifier = (key, entry) =>
   entry.identifierKeys.has(key) || entry.identifierKeys.has(key.replace(/^[A-Z]+/, ""));
 
 // Тулгалт хийнэ. Нэр эсвэл бичиг баримтын дугаарын аль нэг заавал, бусад нь заавал биш. sources-д CUSTOM байвал
-// organizationId-ийн өөрийн жагсаалтуудыг нэмж тулгана.
+// organizationId-ийн өөрийн жагсаалтуудыг нэмж тулгана. config: онооны тохиргоо (resolveMatchingConfig).
 // Буцаах: [{ entryId, score, nameScore, matchedName, checks: { birthDate, country, identifier } }]
-export async function findMatches({ name, subjectType, birthDate, country, identifier, sources, threshold, organizationId }) {
-  const config = await getMatchingConfig();
+export async function findMatches({ name, subjectType, birthDate, country, identifier, sources, threshold, organizationId, config }) {
   const stopWords = new Set(config.stopWords);
   const adjust = adjustments(config);
   const bonus = maxBonus(config);

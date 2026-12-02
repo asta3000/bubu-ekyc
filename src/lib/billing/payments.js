@@ -8,7 +8,7 @@ import { freePlanBlock } from "./free-plan";
 import { grantReferralReward } from "./referrals";
 import { CONTRACT_REQUIRED_MESSAGE, activateSubscription, contractBlocks, createSubscription } from "./subscriptions";
 import { evaluateCoupon, redeemCoupon, releaseCoupon } from "./coupons";
-import { changeBalance, lockWallet } from "./wallet";
+import { changeBalance, consumeHeldFunds, lockWallet } from "./wallet";
 
 export class PaymentError extends Error {}
 
@@ -18,6 +18,28 @@ export class ContractError extends PaymentError {}
 // Багц худалдан авах, идэвхжүүлэх transaction. Нэг байгууллагын хүсэлтүүд хэтэвчний
 // түгжээгээр ээлжилдэг тул хүлээх хугацааг (Prisma-ийн анхдагч 5с) уртасгана.
 export const LOCKED_TRANSACTION = { maxWait: 15_000, timeout: 30_000 };
+
+// Хэтэвчээр төлөгдсөн багцын төлбөрийн бичлэг (баримт, тайланд). Transaction (tx) дотор.
+export const recordWalletPayment = async (tx, { organizationId, subscriptionId, amount, createdById = null }) =>
+  tx.payment.create({
+    data: {
+      organizationId,
+      createdById,
+      purpose: "PACKAGE_PURCHASE",
+      method: "WALLET",
+      status: "PAID",
+      amount,
+      subscriptionId,
+      reference: await uniqueReference(),
+      paidAt: new Date(),
+    },
+  });
+
+// Ахиулах, бууруулах захиалгад барьсан дүнг захиалга хэрэгжихэд зарцуулж төлбөр бүртгэнэ
+export async function payFromHeld(tx, { organizationId, subscriptionId, amount, createdById = null }) {
+  await consumeHeldFunds(tx, { organizationId, amount });
+  if (amount > 0) await recordWalletPayment(tx, { organizationId, subscriptionId, amount, createdById });
+}
 
 // Банкны гүйлгээний утга / QPay sender_invoice_no
 export const uniqueReference = async () =>

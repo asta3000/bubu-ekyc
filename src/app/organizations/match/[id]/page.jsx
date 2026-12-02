@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { formatDateTime, personName } from "@/lib/format";
 import { countryLabel } from "@/lib/screening/countries";
+import { MATCHING_SOURCE_LABELS } from "@/lib/screening/matching-settings";
 import { organizationScope, requireOrganizationPage } from "@/lib/organization-access";
 import { sanctionSource } from "@/lib/sanctions/sources";
 import { Card } from "@/components/Cards";
@@ -64,6 +65,11 @@ const MatchDetailPage = async ({ params }) => {
           <Field label="Улс" value={countryLabel(screening.country)} />
           <Field label="Бичиг баримтын дугаар" value={screening.identifier} />
           <Field label="Тохирлын босго" value={`${screening.threshold}%`} />
+          <Field
+            label="Онооны тохиргоо"
+            // Тохиргоог байгууллагаар сонгодог болохоос өмнөх тулгалтууд системийнхээр хийгдсэн
+            value={MATCHING_SOURCE_LABELS[screening.matchingSource ?? "SYSTEM"]}
+          />
           <Field
             label="Шалгасан"
             value={personName(screening.user, null)}

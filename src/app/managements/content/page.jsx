@@ -28,6 +28,7 @@ const ContentPage = async ({ searchParams }) => {
         title={DOCUMENTS[key].title}
         path={DOCUMENTS[key].path}
         versioned={DOCUMENTS[key].versioned}
+        template={Boolean(DOCUMENTS[key].template)}
         markdown={document.markdown}
         version={document.version}
         updatedAt={document.updatedAt?.toISOString() ?? null}

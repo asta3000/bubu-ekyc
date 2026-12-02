@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { PrimaryButton } from "@/components/Buttons";
+import { Button, PrimaryButton } from "@/components/Buttons";
 import { Card } from "@/components/Cards";
-import { Checkbox } from "@/components/Inputs";
 import { Markdown } from "@/components/Markdown";
 import { Message } from "@/components/Messages";
+import { Modal } from "@/components/Modals";
 import { formatDateTime } from "@/lib/format";
 import { useSubmit } from "@/lib/use-submit";
 
@@ -20,17 +20,23 @@ const SYNTAX = [
   ["| A | B |", "хүснэгтийн мөр"],
 ];
 
-const ContentEditor = ({ docKey, title, path, versioned, markdown, version, updatedAt }) => {
+const ContentEditor = ({ docKey, title, path, versioned, template, markdown, version, updatedAt }) => {
   const [text, setText] = useState(markdown);
   const [view, setView] = useState("edit");
-  const [bump, setBump] = useState(false);
+  // Нөхцөл, бодлогыг хадгалахад илгээх эсэхийг асуух цонх
+  const [asking, setAsking] = useState(false);
   const { errors, success, pending, submit } = useSubmit();
   const changed = text !== markdown;
 
-  const save = async (event) => {
+  const store = async (notify) => {
+    setAsking(false);
+    await submit(`/api/managements/content/${docKey}`, "PUT", { markdown: text, notify });
+  };
+
+  const save = (event) => {
     event.preventDefault();
-    if (bump && !window.confirm("Шинэ хувилбар болгох уу? Байгууллагын бүх хэрэглэгчээс нөхцлийг дахин зөвшөөрүүлнэ.")) return;
-    if (await submit(`/api/managements/content/${docKey}`, "PUT", { markdown: text, newVersion: bump })) setBump(false);
+    if (versioned) setAsking(true);
+    else store(false);
   };
 
   return (
@@ -53,9 +59,11 @@ const ContentEditor = ({ docKey, title, path, versioned, markdown, version, upda
                 </button>
               ))}
             </div>
-            <a href={path} target="_blank" rel="noreferrer" className="text-sm text-blue-600 hover:underline">
-              Нийтийн хуудсыг нээх ↗
-            </a>
+            {path && (
+              <a href={path} target="_blank" rel="noreferrer" className="text-sm text-blue-600 hover:underline">
+                Нийтийн хуудсыг нээх ↗
+              </a>
+            )}
           </div>
           <Message error={errors.form ?? errors.markdown} success={success} />
           {view === "edit" ? (
@@ -71,17 +79,15 @@ const ContentEditor = ({ docKey, title, path, versioned, markdown, version, upda
               <Markdown source={text} />
             </div>
           )}
-          {versioned && (
-            <Checkbox
-              label="Шинэ хувилбар болгох (хэрэглэгчдээс дахин зөвшөөрөл авна)"
-              description="Агуулгын өөрчлөлт (шинэ дүрэм, хугацаа, нөхцөл) хийсэн үед сонгоно. Үсгийн алдаа засахад сонгохгүй."
-              checked={bump}
-              onChange={(event) => setBump(event.target.checked)}
-            />
+          {template && (
+            <p className="text-xs text-gray-500">
+              Орлуулах талбар: {"{{date}}"} огноо, {"{{number}}"} дугаар, {"{{clientName}}"} байгууллагын нэр,{" "}
+              {"{{clientRegister}}"} регистр. Гарын үсгийн хүснэгтийг систем нэмнэ.
+            </p>
           )}
           <div className="flex items-center justify-end gap-3">
             {changed && <span className="text-sm text-amber-600">Хадгалаагүй өөрчлөлттэй</span>}
-            <PrimaryButton pending={pending} disabled={pending || (!changed && !bump)} className="w-auto">
+            <PrimaryButton pending={pending} disabled={pending || !changed} className="w-auto">
               Хадгалах
             </PrimaryButton>
           </div>
@@ -116,6 +122,30 @@ const ContentEditor = ({ docKey, title, path, versioned, markdown, version, upda
           <p className="text-xs text-gray-500">Догол мөр хооронд нэг хоосон мөр үлдээнэ.</p>
         </Card>
       </div>
+      <Modal
+        open={asking}
+        onClose={() => setAsking(false)}
+        title="Байгууллагын админуудад илгээх үү?"
+        description={`"${title}"-ийн өөрчлөлтийг хэрхэн хадгалахаа сонгоно уу.`}
+      >
+        <div className="space-y-2 text-sm text-gray-600">
+          <p>
+            <b className="text-gray-900">Илгээж шинэ хувилбар болгох:</b> байгууллагын бүх админд имэйл очиж, байгууллагууд
+            шинэ хувилбарыг дахин зөвшөөрнө.
+          </p>
+          <p>
+            <b className="text-gray-900">Илгээхгүй хадгалах:</b> одоогийн хувилбарын ({version ?? "—"}) засвар болно (үсгийн
+            алдаа г.м.). Дахин зөвшөөрөл шаардахгүй.
+          </p>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button onClick={() => setAsking(false)}>Цуцлах</Button>
+          <Button onClick={() => store(false)}>Илгээхгүй хадгалах</Button>
+          <Button variant="primary" onClick={() => store(true)}>
+            Илгээж шинэ хувилбар болгох
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 };

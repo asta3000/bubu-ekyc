@@ -9,6 +9,7 @@ import { isQpayConfigured } from "@/lib/billing/qpay";
 import { awaitingRenewal, latestAddons, renewDue } from "@/lib/billing/renewals";
 import { activeSubscription } from "@/lib/billing/subscriptions";
 import { getWallet } from "@/lib/billing/wallet";
+import { DOCUMENTS, readDocument } from "@/lib/content";
 import { requireOrganizationPage } from "@/lib/organization-access";
 import { referralLocked } from "@/lib/promo";
 import { ADDON_SOURCES } from "@/lib/sanctions/sources";
@@ -89,6 +90,27 @@ async function addonOffers(organizationId) {
       },
     ];
   });
+}
+
+// Байгууллагын зөвшөөрсөн нөхцөл, бодлогын хувилбарууд. current: баримтын одоогийн хувилбар эсэх
+async function organizationConsents(organizationId) {
+  const rows = await prisma.documentConsent.findMany({
+    where: { organizationId },
+    orderBy: { createdAt: "desc" },
+    take: HISTORY_LIMIT,
+    select: {
+      id: true,
+      key: true,
+      version: true,
+      createdAt: true,
+      user: { select: { firstName: true, lastName: true } },
+    },
+  });
+  const keys = [...new Set(rows.map((row) => row.key))].filter((key) => DOCUMENTS[key]);
+  const current = Object.fromEntries(await Promise.all(keys.map(async (key) => [key, (await readDocument(key)).version])));
+  return rows
+    .filter((row) => DOCUMENTS[row.key])
+    .map((row) => ({ ...row, title: DOCUMENTS[row.key].title, current: current[row.key] === row.version }));
 }
 
 const BillingPage = async () => {
@@ -173,6 +195,7 @@ const BillingPage = async () => {
         planChanges={await pendingPlanChanges(subscription)}
         planOptions={await planChangeOptions(organization.id, subscription)}
         canManage={session.user.role === "ORG_ADMIN"}
+        consents={await organizationConsents(organization.id)}
       />
     </>
   );

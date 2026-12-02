@@ -53,5 +53,8 @@ export const MATCHING_FIELDS = [
   },
 ];
 
+// Байгууллагын админ ч удирдах тоон утгуудын түлхүүр (утгагүй үгс зөвхөн системийнх)
+export const MATCHING_KEYS = MATCHING_FIELDS.flatMap((group) => group.fields).map((field) => field.key);
+
 // Нэрийн оноонд нэмэгдэж болох хамгийн их оноо (нэр нь үүгээр л босгод хүрэх эсэхийг урьдчилан шүүнэ)
 export const maxBonus = (config) => Math.max(config.dobExact, config.dobYear, 0) + Math.max(config.countryMatch, 0);

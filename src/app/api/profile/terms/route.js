@@ -1,42 +1,33 @@
-import { z } from "zod";
-import { prisma } from "@/lib/prisma";
 import { parseBody } from "@/lib/api";
+import { VERSIONED_KEYS } from "@/lib/content";
 import { requireSessionApi } from "@/lib/session";
-import { agreementVersion, hasPurchasedPackage } from "@/lib/terms";
-import { logAudit } from "@/lib/audit/log";
+import { hasPurchasedPackage, missingConsents, recordConsents } from "@/lib/terms";
+import { consentsSchema } from "@/lib/validations";
 
-const schema = z.object({ version: z.string({ error: "Хувилбар буруу байна" }).min(1) });
-
-// Үйлчилгээний нөхцөлийг зөвшөөрөх. Зөвхөн одоогийн хувилбарыг, багц худалдан авсан
-// байгууллагын хэрэглэгч зөвшөөрнө (src/lib/terms.js-ийн дүрэм).
+// Нэвтрэхэд харуулсан (TermsGate) нөхцөл, бодлогын шинэ хувилбарыг байгууллагын нэрийн өмнөөс
+// зөвшөөрөх. Зөвхөн одоогийн хувилбарыг, багц худалдан авсан байгууллагын хэрэглэгч зөвшөөрнө.
 export async function POST(request) {
   const { error, session } = await requireSessionApi();
   if (error) return error;
   const { organizationId } = session.user;
   if (!organizationId) return Response.json({ error: "Таны бүртгэл байгууллагад холбогдоогүй байна" }, { status: 403 });
 
-  const { data, error: invalid } = await parseBody(request, schema);
+  const { data, error: invalid } = await parseBody(request, consentsSchema);
   if (invalid) return invalid;
 
-  const current = await agreementVersion();
-  if (data.version !== current) {
-    return Response.json({ error: "Үйлчилгээний нөхцөл шинэчлэгдсэн байна. Хуудсыг дахин ачаалж уншина уу." }, { status: 409 });
+  // Зөвшөөрөл шаардах баримтын түлхүүр л (бусад нь readDocument-д байхгүй)
+  const keys = VERSIONED_KEYS.filter((key) => data.consents.some((consent) => consent.key === key));
+  const missing = await missingConsents(organizationId, keys);
+  const accepted = missing.filter((document) =>
+    data.consents.some((consent) => consent.key === document.key && consent.version === document.version),
+  );
+  if (accepted.length !== missing.length) {
+    return Response.json({ error: "Нөхцөл шинэчлэгдсэн байна. Хуудсыг дахин ачаалж уншина уу." }, { status: 409 });
   }
   if (!(await hasPurchasedPackage(organizationId))) {
-    return Response.json({ error: "Багц худалдан авсны дараа нөхцлийг зөвшөөрнө" }, { status: 400 });
+    return Response.json({ error: "Багц худалдан авахдаа нөхцлийг зөвшөөрнө" }, { status: 400 });
   }
 
-  await prisma.user.update({
-    where: { id: session.user.id },
-    data: { termsVersion: current, termsAcceptedAt: new Date() },
-  });
-  await logAudit({
-    action: "profile.terms_accept",
-    actor: session.user,
-    organizationId,
-    entity: { type: "User", id: session.user.id },
-    summary: `Үйлчилгээний нөхцөл, нууцлалын бодлогын ${current} хувилбарыг зөвшөөрөв`,
-    metadata: { version: current },
-  });
-  return Response.json({ message: "Үйлчилгээний нөхцлийг зөвшөөрлөө" });
+  await recordConsents({ organizationId, user: session.user, documents: accepted, context: "prompt" });
+  return Response.json({ message: "Зөвшөөрлийг бүртгэлээ" });
 }

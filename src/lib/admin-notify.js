@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { renderMessage, sendMail } from "@/lib/mail";
 
-// Системийн админуудад (role: ADMIN) имэйлээр мэдэгдэл илгээх
+// Системийн админууд (role: ADMIN) болон байгууллагын админуудад (ORG_ADMIN) имэйлээр мэдэгдэл илгээх
 
 export const appUrl = () => (process.env.AUTH_URL ?? "").replace(/\/$/, "");
 
@@ -17,9 +17,26 @@ async function adminEmails() {
   return admins.map((admin) => admin.email);
 }
 
-// Админ бүрт тусад нь илгээнэ (бие биенийхээ хаягийг харахгүй). Буцаах: илгээсэн тоо
-export async function sendToAdmins(subject, message) {
-  const emails = await adminEmails();
-  const results = await Promise.allSettled(emails.map((to) => sendMail({ to, subject, ...renderMessage(message) })));
+// Хүн бүрт тусад нь илгээнэ (бие биенийхээ хаягийг харахгүй). message: renderMessage-ийн оролт.
+// Буцаах: амжилттай илгээсэн тоо
+export async function sendEach(emails, subject, message) {
+  const rendered = renderMessage(message);
+  const results = await Promise.allSettled(emails.map((to) => sendMail({ to, subject, ...rendered })));
   return results.filter((result) => result.status === "fulfilled").length;
+}
+
+export const sendToAdmins = async (subject, message) => sendEach(await adminEmails(), subject, message);
+
+// Идэвхтэй байгууллагын админуудын (ORG_ADMIN) имэйл. organizationId өгвөл тухайн байгууллагынх,
+// эс бөгөөс идэвхтэй бүх байгууллагынх.
+export async function orgAdminEmails(organizationId = null) {
+  const admins = await prisma.user.findMany({
+    where: {
+      role: "ORG_ADMIN",
+      status: "ACTIVE",
+      ...(organizationId ? { organizationId } : { organization: { status: "ACTIVE" } }),
+    },
+    select: { email: true },
+  });
+  return admins.map((admin) => admin.email);
 }

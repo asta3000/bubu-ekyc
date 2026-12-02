@@ -2,10 +2,10 @@ import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit/log";
 import { formatDate, formatMoney } from "@/lib/format";
 import { annualPlanSettings } from "./annual-plan";
-import { LOCKED_TRANSACTION, uniqueReference } from "./payments";
+import { LOCKED_TRANSACTION, payFromHeld } from "./payments";
 import { annualPeriod, annualTerms, renewalUpgradeQuote, upgradeQuote } from "./services";
-import { activeSubscription, cancelPendingUpgrades, contractBlocks } from "./subscriptions";
-import { InsufficientFundsError, consumeHeldFunds, holdFunds, lockWallet } from "./wallet";
+import { activeSubscription, cancelPendingUpgrades, contractBlocks, releaseDowngrade } from "./subscriptions";
+import { InsufficientFundsError, holdFunds, lockWallet } from "./wallet";
 
 // Идэвхтэй багцын автомат сунгалт, жилийн багцын сар солигдох (тоо шинэчлэх), ахиулах,
 // бууруулах захиалга.
@@ -13,7 +13,8 @@ import { InsufficientFundsError, consumeHeldFunds, holdFunds, lockWallet } from 
 //            одоогийн сар дуусахад хэрэгжүүлнэ. Сүүлийн сард зөвхөн автомат сунгалт асаалттай бол:
 //            ахисан багцын жилийн үнийг бүтнээр барьж, жилийн хугацаа дуусахад тэр багцаар сунгана
 //            (renewal захиалга, renewExpiredSubscription хэрэгжүүлнэ).
-//   Бууруулах: жилийн хугацаа дуусахад хямд багц руу жилээр сунгана (nextPackageId).
+//   Бууруулах: хямд багцын жилийн үнийг хэтэвчнээс барьж (nextPackageAmount), жилийн хугацаа
+//              дуусахад тэр багц руу жилээр сунгана (nextPackageId). Захиалга цуцлагдвал барьсныг буцаана.
 // Нэг удаад нэг л захиалга (ахиулах эсвэл бууруулах) хүлээгдэнэ.
 
 export class PlanChangeError extends Error {}
@@ -65,22 +66,7 @@ export async function rollAnnualPeriod(organizationId) {
           items: { create: pkg.items.map(({ service, quota, unitPrice }) => ({ service, quota, unitPrice })) },
         },
       });
-      await consumeHeldFunds(tx, { organizationId, amount: upgrade.amount });
-      if (upgrade.amount > 0) {
-        await tx.payment.create({
-          data: {
-            organizationId,
-            createdById: upgrade.createdById,
-            purpose: "PACKAGE_PURCHASE",
-            method: "WALLET",
-            status: "PAID",
-            amount: upgrade.amount,
-            subscriptionId: subscription.id,
-            reference: await uniqueReference(),
-            paidAt: now,
-          },
-        });
-      }
+      await payFromHeld(tx, { organizationId, subscriptionId: subscription.id, amount: upgrade.amount, createdById: upgrade.createdById });
       await tx.packageUpgrade.update({ where: { id: upgrade.id }, data: { status: "APPLIED", appliedAt: now } });
       upgraded = { from: subscription.packageName, to: pkg.name, amount: upgrade.amount, subscriptionId: subscription.id };
     } else {
@@ -128,11 +114,15 @@ export async function setSubscriptionAutoRenew({ organizationId, autoRenew, user
         );
       }
     }
-    const updated = await tx.subscription.update({
-      where: { id: subscription.id },
-      data: { autoRenew, ...(!autoRenew && { nextPackageId: null }) },
-    });
-    return { subscription: updated, cancelledUpgrade };
+    let cancelledDowngrade = 0;
+    if (!autoRenew) {
+      const current = await tx.subscription.findUnique({ where: { id: subscription.id } });
+      cancelledDowngrade = await releaseDowngrade(tx, current, "Автомат сунгалт зогссон тул бууруулах захиалгыг цуцалж барьсныг буцаав", {
+        userId,
+      });
+    }
+    const updated = await tx.subscription.update({ where: { id: subscription.id }, data: { autoRenew } });
+    return { subscription: updated, cancelledUpgrade, cancelledDowngrade };
   }, LOCKED_TRANSACTION);
 }
 
@@ -167,6 +157,19 @@ export async function planChangeOptions(organizationId, subscription) {
   return { upgrades, downgrades };
 }
 
+// Захиалгын дүнг хэтэвчнээс барина. Үлдэгдэл хүрэлцэхгүй бол хэрэглэгчид ойлгомжтой алдаа.
+// action: "Ахиулахад" | "Бууруулахад"
+async function holdForOrder(tx, { organizationId, amount, description, userId }, action) {
+  try {
+    await holdFunds(tx, { organizationId, amount, description, userId });
+  } catch (error) {
+    if (error instanceof InsufficientFundsError) {
+      throw new PlanChangeError(`Хэтэвчний үлдэгдэл хүрэлцэхгүй байна. ${action} ${formatMoney(amount)} шаардлагатай.`);
+    }
+    throw error;
+  }
+}
+
 async function annualSubscriptionOrError(organizationId) {
   const subscription = await activeSubscription(organizationId);
   if (!subscription?.annual) throw new PlanChangeError("Зөвхөн жилээр авсан багцыг ахиулах, бууруулах боломжтой");
@@ -189,21 +192,18 @@ export async function orderUpgrade({ organizationId, userId, packageId }) {
     if (option.renewal && !current.autoRenew) {
       throw new PlanChangeError("Сүүлийн сард багц ахиулахын тулд автомат сунгалт идэвхтэй байх шаардлагатай");
     }
-    try {
-      await holdFunds(tx, {
+    await holdForOrder(
+      tx,
+      {
         organizationId,
         amount: option.amount,
         description: option.renewal
           ? `"${option.name}" багцаар жилээр сунгах (ахиулах) захиалга (${formatDate(option.effectiveAt)}-нд хэрэгжинэ)`
           : `"${option.name}" багц руу ахиулах захиалга (${formatDate(option.effectiveAt)}-нд хэрэгжинэ)`,
         userId,
-      });
-    } catch (error) {
-      if (error instanceof InsufficientFundsError) {
-        throw new PlanChangeError(`Хэтэвчний үлдэгдэл хүрэлцэхгүй байна. Ахиулахад ${formatMoney(option.amount)} шаардлагатай.`);
-      }
-      throw error;
-    }
+      },
+      "Ахиулахад",
+    );
     return tx.packageUpgrade.create({
       data: {
         organizationId,
@@ -236,22 +236,46 @@ export async function cancelUpgrade({ organizationId, userId }) {
 
 // ---- Бууруулах ----
 
-// Жилийн хугацаа дуусахад хямд багц руу жилээр сунгана. Сунгалт тул автомат сунгалтыг асаана.
-export async function orderDowngrade({ organizationId, packageId }) {
+// Хямд багцын жилийн үнийг хэтэвчнээс барьж, жилийн хугацаа дуусахад тэр багц руу жилээр сунгана.
+// Сунгалт тул автомат сунгалтыг асаана. Буцаах: { id, name, annualPrice, amount, effectiveAt }
+export async function orderDowngrade({ organizationId, packageId, userId = null }) {
   const subscription = await annualSubscriptionOrError(organizationId);
-  if (await pendingUpgrade(prisma, subscription.id)) {
-    throw new PlanChangeError("Ахиулах захиалга байна. Эхлээд түүнийг цуцална уу.");
-  }
   const option = (await planChangeOptions(organizationId, subscription)).downgrades.find((item) => item.id === packageId);
   if (!option) throw new PlanChangeError("Энэ багц руу бууруулах боломжгүй");
-  await prisma.subscription.update({ where: { id: subscription.id }, data: { nextPackageId: packageId, autoRenew: true } });
-  return { ...option, effectiveAt: subscription.expiresAt };
+
+  return prisma.$transaction(async (tx) => {
+    await lockWallet(tx, organizationId);
+    const current = await tx.subscription.findUnique({ where: { id: subscription.id } });
+    if (current.status !== "ACTIVE") throw new PlanChangeError("Идэвхтэй багц байхгүй байна");
+    if (await pendingUpgrade(tx, current.id)) throw new PlanChangeError("Ахиулах захиалга байна. Эхлээд түүнийг цуцална уу.");
+    if (current.nextPackageId) throw new PlanChangeError("Бууруулах захиалга аль хэдийн байна");
+    await holdForOrder(
+      tx,
+      {
+        organizationId,
+        amount: option.annualPrice,
+        description: `"${option.name}" багц руу жилээр бууруулах захиалга (${formatDate(current.expiresAt)}-нд хэрэгжинэ)`,
+        userId,
+      },
+      "Бууруулахад",
+    );
+    await tx.subscription.update({
+      where: { id: current.id },
+      data: { nextPackageId: packageId, nextPackageAmount: option.annualPrice, autoRenew: true },
+    });
+    return { ...option, amount: option.annualPrice, effectiveAt: current.expiresAt };
+  }, LOCKED_TRANSACTION);
 }
 
-export async function cancelDowngrade({ organizationId }) {
+// Бууруулах захиалгыг цуцалж барьсан дүнг буцаана. Буцаах: буцаасан дүн
+export async function cancelDowngrade({ organizationId, userId = null }) {
   const subscription = await activeSubscription(organizationId);
   if (!subscription?.nextPackageId) throw new PlanChangeError("Бууруулах захиалга байхгүй байна");
-  await prisma.subscription.update({ where: { id: subscription.id }, data: { nextPackageId: null } });
+  return prisma.$transaction(async (tx) => {
+    await lockWallet(tx, organizationId);
+    const current = await tx.subscription.findUnique({ where: { id: subscription.id } });
+    return releaseDowngrade(tx, current, "Багц бууруулах захиалгыг цуцалж барьсныг буцаав", { userId });
+  }, LOCKED_TRANSACTION);
 }
 
 // Хуудсанд: идэвхтэй багцын хүлээгдэж буй захиалгууд
@@ -268,6 +292,11 @@ export async function pendingPlanChanges(subscription) {
       effectiveAt: upgrade.effectiveAt,
       renewal: upgrade.renewal,
     },
-    downgrade: next && { packageName: next.name, effectiveAt: subscription.expiresAt },
+    downgrade: next && {
+      packageName: next.name,
+      effectiveAt: subscription.expiresAt,
+      // Барьсан дүн (хуучин захиалгад null: сунгах үед үлдэгдлээс суутгана)
+      amount: subscription.nextPackageAmount ?? null,
+    },
   };
 }

@@ -43,12 +43,14 @@ export const AUDIT_ACTIONS = {
   "organization.delete": { label: "Байгууллага устгасан" },
   "organization.promo_create": { label: "Промо код үүсгэсэн", org: true },
   "organization.referral_set": { label: "Урьсан байгууллагын промо код оруулсан", org: true },
+  "organization.contract_download": { label: "Гэрээ татсан", org: true },
+  "organization.matching": { label: "Тулгалтын онооны тохиргоо өөрчилсөн", org: true },
 
   "user.join": { label: "Байгууллагад нэгдсэн", org: true },
   "user.update": { label: "Хэрэглэгчийн мэдээлэл өөрчилсөн", org: true },
   "user.password_set": { label: "Хэрэглэгчийн нууц үг сольсон", org: true },
   "profile.update": { label: "Профайлаа өөрчилсөн", org: true },
-  "profile.terms_accept": { label: "Үйлчилгээний нөхцөл зөвшөөрсөн", org: true },
+  "profile.terms_accept": { label: "Нөхцөл, бодлогын хувилбар зөвшөөрсөн", org: true },
 
   "screening.create": { label: "Хориг тулгасан", org: true },
   "screening.batch": { label: "Файлаар олноор тулгасан", org: true },
@@ -64,6 +66,8 @@ export const AUDIT_ACTIONS = {
   "list.entry_delete": { label: "Жагсаалтын бичлэг устгасан", org: true },
 
   "billing.purchase": { label: "Багц авсан", org: true },
+  "billing.upgrade_repriced": { label: "Ахиулах захиалгын барьсан дүн дахин тооцогдсон", org: true },
+  "billing.downgrade_repriced": { label: "Бууруулах захиалгын барьсан дүн дахин тооцогдсон", org: true },
   "billing.renew_auto": { label: "Багц автоматаар сунгагдсан", org: true },
   "billing.auto_renew": { label: "Багцын автомат сунгалт өөрчилсөн", org: true },
   "billing.upgrade_order": { label: "Багц ахиулах захиалга өгсөн", org: true },
@@ -84,6 +88,7 @@ export const AUDIT_ACTIONS = {
   "package.create": { label: "Багц үүсгэсэн" },
   "package.update": { label: "Багц өөрчилсөн" },
   "package.delete": { label: "Багц устгасан" },
+  "package.price_notify": { label: "Багцын үнийн өөрчлөлт мэдээлсэн" },
   "addon.update": { label: "Нэмэлт жагсаалтын үнэ өөрчилсөн" },
   "coupon.create": { label: "Купон үүсгэсэн" },
   "coupon.update": { label: "Купон өөрчилсөн" },

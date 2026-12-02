@@ -2,10 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useSubmit } from "@/lib/use-submit";
-import { Button, PrimaryButton } from "./Buttons";
-import { Checkbox } from "./Inputs";
-import { Markdown } from "./Markdown";
-import { Message } from "./Messages";
+import { Button } from "./Buttons";
+import { ConsentDocuments, ConsentPanel } from "./Consent";
 import { Modal } from "./Modals";
 
 // Нэвтрэх бүрт нэг удаа харуулна: хаасныг sessionStorage-д тэмдэглэж, гарахад (Bars-ийн logout) арилгана.
@@ -34,11 +32,13 @@ export const clearTermsSeen = () => {
   } catch {}
 };
 
-// prompt: { mode: "view" | "accept", version, markdown } (src/lib/terms.js)
+// prompt: { mode: "view" | "accept", documents: [{ key, title, version, markdown }] } (src/lib/terms.js).
+// accept: багц худалдан авсан байгууллагад шинэ хувилбарыг байгууллагын нэрийн өмнөөс зөвшөөрүүлнэ.
+// view: зөвхөн үнэгүй туршилтын багцтай байгууллагад уншуулна (багц худалдан авахдаа зөвшөөрнө).
 export const TermsGate = ({ userId, prompt }) => {
-  const key = `${TERMS_SEEN_PREFIX}${userId}:${prompt.version}:${prompt.mode}`;
+  const versions = prompt.documents.map((document) => `${document.key}@${document.version}`).join(",");
+  const key = `${TERMS_SEEN_PREFIX}${userId}:${versions}:${prompt.mode}`;
   const [open, setOpen] = useState(false);
-  const [agreed, setAgreed] = useState(false);
   const { errors, pending, submit } = useSubmit();
 
   useEffect(() => {
@@ -50,55 +50,42 @@ export const TermsGate = ({ userId, prompt }) => {
     setOpen(false);
   };
 
-  const accept = async (event) => {
-    event.preventDefault();
-    if (await submit("/api/profile/terms", "POST", { version: prompt.version })) setOpen(false);
+  const accept = async () => {
+    const consents = prompt.documents.map(({ key: documentKey, version }) => ({ key: documentKey, version }));
+    if (await submit("/api/profile/terms", "POST", { consents })) setOpen(false);
   };
 
   return (
     <Modal
       open={open}
       onClose={close}
-      title="Үйлчилгээний нөхцөл"
+      title={prompt.mode === "accept" ? "Нөхцөл шинэчлэгдлээ" : "Үйлчилгээний нөхцөл"}
       description={
         prompt.mode === "accept"
-          ? "Үйлчилгээг үргэлжлүүлэн ашиглахын өмнө нөхцөлтэй танилцаж зөвшөөрнө үү."
-          : "Системийг ашиглахын өмнө үйлчилгээний нөхцөлтэй танилцана уу."
+          ? "Үйлчилгээг үргэлжлүүлэн ашиглахын өмнө шинэ хувилбартай танилцаж зөвшөөрнө үү."
+          : "Системийг ашиглахын өмнө үйлчилгээний нөхцөлтэй танилцана уу. Багц худалдан авахдаа зөвшөөрнө."
       }
       className="max-w-3xl"
     >
-      <div className="max-h-[55vh] overflow-y-auto rounded-lg border border-gray-200 p-4">
-        <Markdown source={prompt.markdown} />
-      </div>
       {prompt.mode === "accept" ? (
-        <form onSubmit={accept} className="space-y-3">
-          <Message error={errors.form ?? errors.version} />
-          <Checkbox
-            label={
-              <>
-                Үйлчилгээний нөхцөл болон{" "}
-                <a href="/privacy" target="_blank" className="text-blue-600 underline">
-                  Нууцлал ба мэдээллийн аюулгүй байдлын бодлоготой
-                </a>{" "}
-                танилцаж, зөвшөөрч байна
-              </>
-            }
-            checked={agreed}
-            onChange={(event) => setAgreed(event.target.checked)}
-          />
-          <div className="flex justify-end gap-2">
-            <Button onClick={close}>Дараа унших</Button>
-            <PrimaryButton pending={pending} disabled={!agreed || pending} className="w-auto">
-              Зөвшөөрөх
-            </PrimaryButton>
-          </div>
-        </form>
+        <ConsentPanel
+          documents={prompt.documents}
+          pending={pending}
+          error={errors.form ?? errors.consents}
+          onAccept={accept}
+          onCancel={close}
+          cancelLabel="Дараа унших"
+          intro="Дараах баримтын шинэ хувилбар нийтлэгдсэн тул байгууллагынхаа нэрийн өмнөөс дахин зөвшөөрнө үү."
+        />
       ) : (
-        <div className="flex justify-end">
-          <Button variant="primary" onClick={close}>
-            Танилцлаа
-          </Button>
-        </div>
+        <>
+          <ConsentDocuments documents={prompt.documents} />
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={close}>
+              Танилцлаа
+            </Button>
+          </div>
+        </>
       )}
     </Modal>
   );

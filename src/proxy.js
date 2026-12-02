@@ -21,6 +21,12 @@ const ROLE_RULES = [
   { prefix: "/organizations/reports", roles: ["ORG_ADMIN"] },
   // Байгууллагын үйлдлийн түүх: зөвхөн ORG_ADMIN (системийн ADMIN /managements/audit-аас)
   { prefix: "/organizations/audit", roles: ["ORG_ADMIN"] },
+  // Гэрээ бөглөж татах: зөвхөн ORG_ADMIN
+  { prefix: "/api/organizations/contract", roles: ["ORG_ADMIN"] },
+  { prefix: "/print/contract", roles: ["ORG_ADMIN"] },
+  // Байгууллагын тохиргоо (тулгалтын онооны тохиргоо): зөвхөн ORG_ADMIN
+  { prefix: "/organizations/settings", roles: ["ORG_ADMIN"] },
+  { prefix: "/api/organizations/matching", roles: ["ORG_ADMIN"] },
   { prefix: "/admins", roles: ["ADMIN"] },
   { prefix: "/api/admins", roles: ["ADMIN"] },
   { prefix: "/managements", roles: ["ADMIN"] },

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { notDeleted } from "@/lib/api";
+import { pendingPriceNotices } from "@/lib/billing/price-changes";
 import { requireAdminPage } from "@/lib/session";
 import { ADDON_SOURCES } from "@/lib/sanctions/sources";
 import { PageTitle } from "@/components/Titles";
@@ -61,9 +62,9 @@ const PackagesPage = async () => {
     <div className="space-y-6">
       <PageTitle
         title="Багц"
-        description="Байгууллагууд худалдаж авах үйлчилгээний багц. Үнийн өөрчлөлт зөвхөн шинэ худалдан авалтад нөлөөлнө."
+        description="Байгууллагууд худалдаж авах үйлчилгээний багц. Үнийн өөрчлөлт шинэ худалдан авалт, дараагийн сунгалтад нөлөөлж, хүлээгдэж буй ахиулах захиалгын барьсан дүнг дахин тооцно."
       />
-      <PackagesManager packages={packages} />
+      <PackagesManager packages={packages} priceNotices={(await pendingPriceNotices()).packages} />
       <AddonsManager addons={addons} />
     </div>
   );

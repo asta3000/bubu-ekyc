@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { allowedSources } from "@/lib/billing/addons";
 import { formatDate } from "@/lib/format";
 import { countryOptions } from "@/lib/screening/countries";
-import { getMatchingConfig } from "@/lib/screening/matching-settings";
+import { resolveMatchingConfig } from "@/lib/screening/matching-settings";
 import { organizationScope, requireOrganizationPage } from "@/lib/organization-access";
 import { CUSTOM_SOURCE, SANCTION_SOURCES } from "@/lib/sanctions/sources";
 import { AccessDenied } from "@/components/Messages";
@@ -82,7 +82,8 @@ const MatchPage = async ({ searchParams }) => {
         organization: { select: { name: true } },
       },
     }),
-    getMatchingConfig(),
+    // Байгууллагын сонгосон тохиргооны анхны босго
+    resolveMatchingConfig(organization?.id).then((resolved) => resolved.config),
   ]);
 
   return (

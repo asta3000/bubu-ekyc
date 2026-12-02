@@ -4,7 +4,8 @@ import { includesQuota, serviceName } from "./services";
 import { freePlanEnded } from "./free-plan";
 import { awaitingRenewal, renewDue } from "./renewals";
 import { activeSubscription } from "./subscriptions";
-import { InsufficientFundsError, changeBalance } from "./wallet";
+import { LOCKED_TRANSACTION } from "./payments";
+import { InsufficientFundsError, changeBalance, lockWallet } from "./wallet";
 
 // Үйлчилгээ ашиглах боломжгүй шалтгаан. code-оор client шийдвэр гаргана:
 // NO_SUBSCRIPTION, SERVICE_NOT_INCLUDED, QUOTA_EXHAUSTED (баталгаажуулбал задгай үнээр),
@@ -50,11 +51,12 @@ export async function serviceAllowance(organizationId, service) {
 // төлнө (хэрэглэгч баталгаажуулсны дараа). Задгай үнэ 0 бол тоо дууссаны дараа ашиглуулахгүй.
 // Суурь үнэ 0, тоо 0 бол шууд задгай үнээр.
 // organizationId хоосон (байгууллагагүй админ) бол тооцоолохгүй, null буцаана.
-export async function consumeService({ organizationId, service, userId, payOverage = false }) {
+// skipRenew: дуудагч сунгалтыг өмнө нь шалгасан (файлаар олноор тулгахад мөр бүрт биш нэг удаа).
+export async function consumeService({ organizationId, service, userId, payOverage = false, skipRenew = false }) {
   if (!organizationId) return null;
 
   // Хугацаа нь дууссан багцыг хэтэвчнээс сунгах боломжтой бол эхлээд сунгана
-  await renewDue(organizationId);
+  if (!skipRenew) await renewDue(organizationId);
   const subscription = await activeSubscription(organizationId);
   if (!subscription) {
     throw new UsageError("NO_SUBSCRIPTION", await noSubscriptionMessage(organizationId));
@@ -91,6 +93,8 @@ export async function consumeService({ organizationId, service, userId, payOvera
       }
     }
 
+    // Зэрэг ирсэн хасалтууд (файлаар олноор тулгах) хэтэвчний түгжээгээр ээлжилнэ
+    if (item.unitPrice > 0) await lockWallet(tx, organizationId);
     const usage = await tx.serviceUsage.create({ data: { ...base, charge: "OVERAGE", amount: item.unitPrice } });
     if (item.unitPrice > 0) {
       try {
@@ -112,7 +116,8 @@ export async function consumeService({ organizationId, service, userId, payOvera
       }
     }
     return usage;
-  });
+    // Хэтэвчний түгжээг хүлээх тул Prisma-ийн анхдагч 2с/5с хангалтгүй (хасалт бүр ~1с)
+  }, LOCKED_TRANSACTION);
 }
 
 // Ашиглалтыг холбогдох бичлэгтэй (Screening, IdentityVerification) холбоно
@@ -145,5 +150,5 @@ export async function refundUsage(usage) {
         userId: usage.userId,
       });
     }
-  });
+  }, LOCKED_TRANSACTION);
 }

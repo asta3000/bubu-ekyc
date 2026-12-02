@@ -418,11 +418,21 @@ const couponCode = nullable(z.string().trim().toUpperCase().max(32, { error: "К
 // Багцыг сараар (багцын өөрийн нөхцөл) эсвэл жилээр авах
 const billingPeriod = z.enum(["month", "year"], { error: "Хугацаа буруу байна" }).optional().default("month");
 
+// Хэрэглэгчийн зөвшөөрсөн нөхцөл, бодлогын хувилбарууд (src/lib/terms.js-ийн consentGate)
+const consents = z
+  .array(z.object({ key: z.string().max(40), version: z.string().max(40) }), { error: "Зөвшөөрөл буруу байна" })
+  .max(10)
+  .optional()
+  .default([]);
+
+export const consentsSchema = z.object({ consents: consents.refine((list) => list.length > 0, { error: "Зөвшөөрөх баримт сонгоно уу" }) });
+
 export const purchaseSchema = z.object({
   packageId: z.string({ error: "Багц сонгоно уу" }).min(1, { error: "Багц сонгоно уу" }),
   method: z.enum(["WALLET", "QPAY", "BANK_TRANSFER"], { error: "Төлбөрийн арга сонгоно уу" }),
   couponCode,
   period: billingPeriod,
+  consents,
 });
 
 // Улсын нэмэлт жагсаалтын (add-on) үнэ, хугацааг админ тохируулна
@@ -443,10 +453,12 @@ export const addonPurchaseSchema = z.object({
 
 export const autoRenewSchema = z.object({
   autoRenew: z.boolean({ error: "Автомат сунгалтын утга буруу" }),
+  consents,
 });
 
 export const planChangeSchema = z.object({
   packageId: z.string({ error: "Багц сонгоно уу" }).min(1, { error: "Багц сонгоно уу" }),
+  consents,
 });
 
 export const referralCodeSchema = z.object({
@@ -532,8 +544,12 @@ const matchingNumber = ({ label, min, max, step }) => {
   return step >= 1 ? number.int({ error: `${label} бүхэл тоо байна` }) : number;
 };
 
-export const matchingSettingsSchema = z.object({
-  ...Object.fromEntries(MATCHING_FIELDS.flatMap((group) => group.fields).map((field) => [field.key, matchingNumber(field)])),
+// Онооны тоон утгууд (байгууллагын админ ч удирдана)
+export const matchingValuesSchema = z.object(
+  Object.fromEntries(MATCHING_FIELDS.flatMap((group) => group.fields).map((field) => [field.key, matchingNumber(field)])),
+);
+
+export const matchingSettingsSchema = matchingValuesSchema.extend({
   // Таслал эсвэл мөр шилжилтээр тусгаарласан үгс → давхардалгүй жижиг үсгийн жагсаалт
   stopWords: z
     .string()
@@ -547,6 +563,17 @@ export const matchingTestSchema = z.object({
   candidate: z.string({ error: "Жагсаалтын нэр оруулна уу" }).trim().min(1, { error: "Жагсаалтын нэр оруулна уу" }).max(200),
   config: matchingSettingsSchema.optional(),
 });
+
+// Байгууллагын онооны тохиргоо: өөрийнхийг ашиглах эсэх, утгууд (өөрийнхийг сонгосон бол заавал)
+export const organizationMatchingSchema = z
+  .object({
+    useOwn: z.boolean({ error: "Сонголт буруу байна" }),
+    config: matchingValuesSchema.optional(),
+  })
+  .refine((data) => !data.useOwn || data.config, { path: ["form"], error: "Тохиргооны утгуудыг оруулна уу" });
+
+// Байгууллагын онооны тооцоог турших (утгагүй үгс системийнх)
+export const organizationMatchingTestSchema = matchingTestSchema.extend({ config: matchingValuesSchema.optional() });
 
 // ---- Байгууллагын өөрийн хоригийн жагсаалт (/organizations/lists) ----
 

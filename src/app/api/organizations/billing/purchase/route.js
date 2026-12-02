@@ -8,10 +8,12 @@ import { PaymentError, purchasePackage } from "@/lib/billing/payments";
 import { isQpayConfigured } from "@/lib/billing/qpay";
 import { InsufficientFundsError } from "@/lib/billing/wallet";
 import { purchaseSchema } from "@/lib/validations";
+import { consentGate } from "@/lib/terms";
 import { logAudit } from "@/lib/audit/log";
 
-// Багц худалдаж авах (купонтой байж болно). Хэтэвч / төлөх дүн 0 бол шууд идэвхжинэ,
-// бусад үед төлбөр хүлээнэ.
+// Багц худалдаж авах, идэвхжүүлэх, гараар сунгах (купонтой байж болно). Хэтэвч / төлөх дүн 0 бол
+// шууд идэвхжинэ, бусад үед төлбөр хүлээнэ. Багцад хамаарах нөхцлийн одоогийн хувилбарыг зөвшөөрөөгүй
+// бол 428 буцааж зөвшөөрүүлнэ (src/lib/terms.js).
 export async function POST(request) {
   const { error, session, organization } = await requireBillingApi();
   if (error) return error;
@@ -21,13 +23,25 @@ export async function POST(request) {
   if (data.method === "QPAY" && !isQpayConfigured()) {
     return Response.json({ error: "QPay тохируулаагүй байна. Өөр аргаар төлнө үү." }, { status: 503 });
   }
+  const { consents, ...order } = data;
+  const gate = await consentGate({
+    organizationId: organization.id,
+    packageId: order.packageId,
+    accepted: consents,
+    user: session.user,
+    context: "purchase",
+  });
+  if (gate.response) return gate.response;
 
   try {
     const { subscription, payment } = await purchasePackage({
       organizationId: organization.id,
       userId: session.user.id,
-      ...data,
+      ...order,
     });
+    // Төлбөр хүлээж буй бол зөвшөөрлийг төлбөр баталгаажиж багц идэвхжихэд бүртгэнэ
+    if (subscription.status === "ACTIVE") await gate.record();
+    else await gate.defer(subscription.id);
     await logAudit({
       action: "billing.purchase",
       actor: session.user,

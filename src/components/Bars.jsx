@@ -7,6 +7,7 @@ import { logout } from "@/lib/actions";
 import { ROLE_LABELS } from "@/lib/labels";
 import { Badge } from "./Badges";
 import { CopyButton } from "./Buttons";
+import { ContractModal } from "./ContractModal";
 import { Logo } from "./Logos";
 import { clearTermsSeen } from "./TermsGate";
 
@@ -36,6 +37,7 @@ const MenuLink = ({ href, children, onClick }) => (
 // Хэрэглэгчийн цэс: аватар дээр дарахад мэдээлэл, профайл, гарах
 const UserMenu = ({ user }) => {
   const [open, setOpen] = useState(false);
+  const [contract, setContract] = useState(false);
   const ref = useRef(null);
   const close = () => setOpen(false);
 
@@ -113,6 +115,19 @@ const UserMenu = ({ user }) => {
           <MenuLink href="/profile" onClick={close}>
             Миний мэдээлэл
           </MenuLink>
+          {user.role === "ORG_ADMIN" && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                close();
+                setContract(true);
+              }}
+              className="block w-full rounded-md px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100"
+            >
+              Гэрээ татах
+            </button>
+          )}
           <MenuLink href="/terms" onClick={close}>
             Үйлчилгээний нөхцөл
           </MenuLink>
@@ -140,6 +155,7 @@ const UserMenu = ({ user }) => {
           </form>
         </div>
       )}
+      {user.role === "ORG_ADMIN" && <ContractModal open={contract} onClose={() => setContract(false)} />}
     </div>
   );
 };
@@ -175,6 +191,7 @@ export const Navbar = ({ user, services = null }) => (
         {user.role === "ORG_ADMIN" && <NavLink href="/organizations/users">Хэрэглэгчид</NavLink>}
         {user.role === "ORG_ADMIN" && <NavLink href="/organizations/reports">Тайлан</NavLink>}
         {user.role === "ORG_ADMIN" && <NavLink href="/organizations/audit">Үйлдлийн түүх</NavLink>}
+        {user.role === "ORG_ADMIN" && <NavLink href="/organizations/settings">Тохиргоо</NavLink>}
         {user.role === "ADMIN" && <NavLink href="/managements">Удирдлага</NavLink>}
       </div>
       <UserMenu user={user} />

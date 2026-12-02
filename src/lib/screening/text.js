@@ -139,3 +139,17 @@ export function explainNameScore(query, candidate, config = DEFAULT_MATCHING) {
     joined,
   };
 }
+
+// Хоёр нэрийн оноог задаргаатай нь тооцно (тохиргооны "Турших" хэрэгсэл). Кирилл нэрийг тулгалтын
+// адил латин хувилбаруудаар оролдож хамгийн өндөр оноотойг буцаана. Буцаах: { query, candidate, ...explainNameScore }
+export function explainMatch(queryText, candidateText, config) {
+  const stopWords = new Set(config.stopWords);
+  const candidate = prepareName(candidateText, stopWords);
+  let best = null;
+  for (const variant of transliterations(queryText)) {
+    const query = prepareName(variant, stopWords);
+    const result = { query, ...explainNameScore(query, candidate, config) };
+    if (!best || result.score > best.score) best = result;
+  }
+  return { ...best, candidate };
+}

@@ -8,6 +8,7 @@ import { FieldError, Input } from "@/components/Inputs";
 import { EmptyState, Message } from "@/components/Messages";
 import { Modal } from "@/components/Modals";
 import { Cell, Table } from "@/components/Tables";
+import { documentPdfUrl, useConsentSubmit } from "@/components/Consent";
 import { PAYMENT_METHODS, PAYMENT_STATUSES, WALLET_TRANSACTION_TYPES, paymentPurpose } from "@/lib/billing/labels";
 import { annualPeriod, annualTerms, billableService, includesQuota, requiresContract } from "@/lib/billing/services";
 import { useSubmit } from "@/lib/use-submit";
@@ -34,9 +35,10 @@ const MethodPicker = ({ methods, value, onChange }) => (
   </div>
 );
 
-// Хүсэлт илгээж, хүлээгдэж буй төлбөр үүсвэл заавар руу шилжинэ
+// Хүсэлт илгээж, хүлээгдэж буй төлбөр үүсвэл заавар руу шилжинэ. Багцын нөхцлийг зөвшөөрөөгүй
+// бол consentPanel-ийг (form-ийн оронд) харуулж зөвшөөрүүлнэ.
 function usePaymentRequest(onPayment, onDone) {
-  const { errors, pending, send } = useSubmit();
+  const { errors, pending, send, consentPanel } = useConsentSubmit();
 
   const request = async (url, data) => {
     const result = await send(url, "POST", data);
@@ -44,7 +46,7 @@ function usePaymentRequest(onPayment, onDone) {
     if (result.paymentId) onPayment(result.paymentId);
     else onDone();
   };
-  return { errors, pending, send: request };
+  return { errors, pending, send: request, consentPanel };
 }
 
 // minTopup: цэнэглэх доод дүн (хамгийн хямд багцын үнэ)
@@ -166,13 +168,14 @@ const PurchaseForm = ({ pkg: base, period = "month", annual, current, renew = fa
   // Үнэ өөрчлөгдөхөд (купон) тохирох төлбөрийн аргыг дахин сонгоно
   const defaultMethod = (amount) => (amount === 0 || balance >= amount ? "WALLET" : qpayEnabled ? "QPAY" : "BANK_TRANSFER");
   const [method, setMethod] = useState(defaultMethod(pkg.basePrice));
-  const { errors, pending, send } = usePaymentRequest(onPayment, onDone);
+  const { errors, pending, send, consentPanel } = usePaymentRequest(onPayment, onDone);
 
   const changeCoupon = (next) => {
     setCoupon(next);
     setMethod(defaultMethod(next?.finalPrice ?? pkg.basePrice));
   };
 
+  if (consentPanel) return consentPanel;
   return (
     <form
       onSubmit={(event) => {
@@ -255,10 +258,51 @@ const PurchaseForm = ({ pkg: base, period = "month", annual, current, renew = fa
   );
 };
 
+// Байгууллагын зөвшөөрсөн нөхцөл, бодлогын хувилбарууд (шинэ нь эхэндээ) ба гарын үсгийн талбартай PDF
+const ConsentsCard = ({ consents }) => (
+  <Card title="Зөвшөөрсөн нөхцөл, бодлого">
+    <p className="text-sm text-gray-500">
+      Багц худалдан авах, идэвхжүүлэх, сунгахад тухайн багцад хамаарах нөхцлийн одоогийн хувилбарыг зөвшөөрнө. Нөхцөл
+      шинэчлэгдвэл дахин зөвшөөрнө.
+    </p>
+    {consents.length === 0 ? (
+      <EmptyState>Одоогоор зөвшөөрсөн нөхцөл байхгүй</EmptyState>
+    ) : (
+      <Table headers={["Баримт", "Хувилбар", "Зөвшөөрсөн", "Огноо", ""]}>
+        {consents.map((consent) => (
+          <tr key={consent.id}>
+            <Cell>
+              {consent.title}
+              {!consent.current && <span className="ml-2 text-xs text-gray-400">хуучин хувилбар</span>}
+            </Cell>
+            <Cell className="font-mono text-xs">{consent.version}</Cell>
+            <Cell>{personName(consent.user)}</Cell>
+            <Cell>{formatDateTime(consent.createdAt)}</Cell>
+            <Cell className="text-right">
+              <a href={documentPdfUrl(consent)} target="_blank" rel="noreferrer" className="text-sm text-blue-600 hover:underline">
+                PDF ↗
+              </a>
+            </Cell>
+          </tr>
+        ))}
+      </Table>
+    )}
+  </Card>
+);
+
 // Хугацаатай багцын автомат сунгалтын мэдээлэл. renewalPackage: идэвхтэй багцын одоогийн
 // нөхцөл (багц идэвхгүй болсон бол null тул сунгагдахгүй).
-const RenewalNotice = ({ subscription, renewalPackage, balance, freePlan, annual }) => {
+const RenewalNotice = ({ subscription, renewalPackage, balance, freePlan, annual, downgrade }) => {
   if (!subscription.expiresAt) return null;
+  // Бууруулах захиалгын дүнг барьсан бол сунгалтад үлдэгдэл шаардахгүй
+  if (subscription.autoRenew && downgrade?.amount) {
+    return (
+      <p className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-800">
+        Хугацаа дуусахад барьсан {formatMoney(downgrade.amount)}-өөр &quot;{downgrade.packageName}&quot; багц руу жилээр
+        сунгана.
+      </p>
+    );
+  }
   if (!subscription.autoRenew) {
     return (
       <p className="rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-700">
@@ -295,13 +339,13 @@ const RenewalNotice = ({ subscription, renewalPackage, balance, freePlan, annual
 // хэрэглэгч, хязгаарлах үйлдлийг (автомат сунгалт зогсоох, бууруулах, ахиулах захиалга цуцлах)
 // зөвхөн байгууллагын админ (canManage) хийнэ.
 const PlanControls = ({ subscription, planChanges, options, canManage, onUpgrade, onDowngrade }) => {
-  const { errors, success, pending, send } = useSubmit();
+  const { errors, success, pending, send, consentPanel, cancelConsent } = useConsentSubmit();
   const period = annualPeriod(subscription);
   const { upgrade, downgrade } = planChanges;
 
   const toggleAutoRenew = () => {
     const message = subscription.autoRenew
-      ? `Автомат сунгалтыг зогсоох уу? Багц ${formatDate(subscription.expiresAt)} хүртэл ашиглагдаад цааш сунгагдахгүй.${downgrade ? " Бууруулах захиалга мөн цуцлагдана." : ""}${upgrade?.renewal ? " Ахиулах захиалга цуцлагдаж, барьсан дүн хэтэвчинд буцна." : ""}`
+      ? `Автомат сунгалтыг зогсоох уу? Багц ${formatDate(subscription.expiresAt)} хүртэл ашиглагдаад цааш сунгагдахгүй.${downgrade ? ` Бууруулах захиалга мөн цуцлагдана${downgrade.amount ? ", барьсан дүн хэтэвчинд буцна" : ""}.` : ""}${upgrade?.renewal ? " Ахиулах захиалга цуцлагдаж, барьсан дүн хэтэвчинд буцна." : ""}`
       : "Автомат сунгалтыг сэргээх үү? Хугацаа дуусахад хэтэвчнээс суутгаж сунгана.";
     if (window.confirm(message)) send("/api/organizations/billing/subscription", "PATCH", { autoRenew: !subscription.autoRenew });
   };
@@ -312,6 +356,9 @@ const PlanControls = ({ subscription, planChanges, options, canManage, onUpgrade
   return (
     <div className="space-y-3">
       <Message error={errors.form} success={success} />
+      <Modal open={Boolean(consentPanel)} onClose={cancelConsent} title="Үйлчилгээний нөхцөл" className="max-w-3xl">
+        {consentPanel}
+      </Modal>
       {subscription.expiresAt && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm">
           <span className="flex items-center gap-2">
@@ -353,8 +400,15 @@ const PlanControls = ({ subscription, planChanges, options, canManage, onUpgrade
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <span>
             {formatDate(downgrade.effectiveAt)}-нд &quot;{downgrade.packageName}&quot; багц руу жилээр шилжинэ
+            {downgrade.amount ? ` · барьсан ${formatMoney(downgrade.amount)}` : ""}
           </span>
-          <Button variant="link" onClick={() => cancel("downgrade", "Бууруулах захиалгыг цуцлах уу?")} disabled={pending}>
+          <Button
+            variant="link"
+            onClick={() =>
+              cancel("downgrade", `Бууруулах захиалгыг цуцлах уу?${downgrade.amount ? " Барьсан дүн хэтэвчинд буцна." : ""}`)
+            }
+            disabled={pending}
+          >
             Цуцлах
           </Button>
         </div>
@@ -389,7 +443,7 @@ const PlanControls = ({ subscription, planChanges, options, canManage, onUpgrade
 // Жилийн багцыг ахиулах: аль багц руу, барих зөрүү, хэрэгжих огноо
 const UpgradeForm = ({ options, balance, onDone }) => {
   const [packageId, setPackageId] = useState(options[0]?.id ?? "");
-  const { errors, success, pending, send } = useSubmit();
+  const { errors, success, pending, send, consentPanel } = useConsentSubmit();
   const selected = options.find((option) => option.id === packageId);
   // Сүүлийн сард: ахисан багцын жилийн үнийг барьж, сунгалтаар хэрэгжинэ
   const renewal = options.some((option) => option.renewal);
@@ -400,6 +454,7 @@ const UpgradeForm = ({ options, balance, onDone }) => {
     if (result.ok) onDone();
   };
 
+  if (consentPanel) return consentPanel;
   return (
     <form onSubmit={submit} className="space-y-4">
       <Message error={errors.form ?? errors.packageId} success={success} />
@@ -451,9 +506,12 @@ const UpgradeForm = ({ options, balance, onDone }) => {
 };
 
 // Жилийн багцыг хугацаа дуусахад хямд багц руу шилжүүлэх
-const DowngradeForm = ({ options, expiresAt, onDone }) => {
+// Шилжих багцын жилийн үнийг захиалах үед хэтэвчнээс барина (ахиулахтай ижил)
+const DowngradeForm = ({ options, expiresAt, balance, onDone }) => {
   const [packageId, setPackageId] = useState(options[0]?.id ?? "");
-  const { errors, pending, send } = useSubmit();
+  const { errors, pending, send, consentPanel } = useConsentSubmit();
+  const selected = options.find((option) => option.id === packageId);
+  const short = selected && balance < selected.annualPrice;
 
   const submit = async (event) => {
     event.preventDefault();
@@ -461,12 +519,14 @@ const DowngradeForm = ({ options, expiresAt, onDone }) => {
     if (result.ok) onDone();
   };
 
+  if (consentPanel) return consentPanel;
   return (
     <form onSubmit={submit} className="space-y-4">
       <Message error={errors.form ?? errors.packageId} />
       <p className="text-sm text-gray-600">
-        Одоогийн багц {formatDate(expiresAt)} хүртэл хэвээр ашиглагдана. Тэр өдөр сонгосон багц руу жилийн үнээр нь
-        хэтэвчнээс суутгаж шилжинэ. Автомат сунгалт асаалттай болно.
+        Одоогийн багц {formatDate(expiresAt)} хүртэл хэвээр ашиглагдана. Сонгосон багцын жилийн үнийг одоо хэтэвчнээс
+        барьж, тэр өдөр тэр багц руу жилээр шилжинэ. Автомат сунгалт асаалттай болно. Захиалгыг цуцлах эсвэл автомат
+        сунгалтыг зогсоовол барьсан дүн буцна. Багцын үнэ өөрчлөгдвөл барьсан дүн шинэ үнээр дахин тооцогдоно.
       </p>
       <div className="space-y-2">
         {options.map((option) => (
@@ -491,8 +551,11 @@ const DowngradeForm = ({ options, expiresAt, onDone }) => {
           </label>
         ))}
       </div>
-      <PrimaryButton pending={pending} disabled={pending || !packageId}>
-        Бууруулах захиалга өгөх
+      {short && (
+        <Message error={`Хэтэвчний үлдэгдэл хүрэлцэхгүй (${formatMoney(selected.annualPrice - balance)} дутуу). Эхлээд хэтэвчээ цэнэглэнэ үү.`} />
+      )}
+      <PrimaryButton pending={pending} disabled={pending || !selected || short}>
+        {selected ? `${formatMoney(selected.annualPrice)} барьж бууруулах` : "Бууруулах захиалга өгөх"}
       </PrimaryButton>
     </form>
   );
@@ -563,6 +626,7 @@ const SubscriptionCard = ({
           balance={balance}
           freePlan={freePlan}
           annual={annual}
+          downgrade={planChanges.downgrade}
         />
         {subscription.items.map((item) => {
           const service = billableService(item.service);
@@ -883,6 +947,7 @@ const BillingClient = ({
   planChanges,
   planOptions,
   canManage,
+  consents,
 }) => {
   // Багцын үнийг сараар эсвэл жилээр харуулах
   const [period, setPeriod] = useState("month");
@@ -904,6 +969,12 @@ const BillingClient = ({
             Гэрээ байгуулаагүй байгууллага зөвхөн автоматаар олгогдсон багцаа ашиглана. Хэтэвч цэнэглэх, гэрээ шаардах багц
             болон нэмэлт жагсаалт авах, промо кодоор урамшуулал авах боломжгүй. Гэрээ байгуулах бол админтай холбогдоно уу.
           </p>
+          {canManage && (
+            <p className="mt-1">
+              Гэрээг байгууллагын мэдээллээр бөглөж татахдаа баруун дээд буланд байрлах хэрэглэгчийн цэснээс &quot;Гэрээ
+              татах&quot;-ыг сонгоно.
+            </p>
+          )}
         </div>
       )}
       {awaiting && (
@@ -953,7 +1024,7 @@ const BillingClient = ({
         />
         <Card title="Хэтэвч">
           <p className="text-3xl font-bold text-gray-900">{formatMoney(balance)}</p>
-          {held > 0 && <p className="text-sm text-gray-600">Барьсан: {formatMoney(held)} (багц ахиулах захиалга)</p>}
+          {held > 0 && <p className="text-sm text-gray-600">Барьсан: {formatMoney(held)} (багц ахиулах, бууруулах захиалга)</p>}
           <p className="text-xs text-gray-500">Багцын тоо дууссаны дараах ашиглалт, багцын суурь үнийг эндээс төлж болно.</p>
           <Button
             variant="primary"
@@ -968,6 +1039,8 @@ const BillingClient = ({
       </div>
 
       <ReferralCard referral={referral} contractSigned={contractSigned} />
+
+      <ConsentsCard consents={consents} />
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1121,6 +1194,7 @@ const BillingClient = ({
             ? `"${modal.pkg.name}" багц${modal.period === "year" ? " (жилээр)" : ""}${modal.renew ? " сунгах" : ""}`
             : ""
         }
+        className="max-w-2xl"
       >
         {modal?.pkg && (
           <PurchaseForm
@@ -1136,12 +1210,12 @@ const BillingClient = ({
           />
         )}
       </Modal>
-      <Modal open={modal?.type === "upgrade"} onClose={close} title="Багц ахиулах">
+      <Modal open={modal?.type === "upgrade"} onClose={close} title="Багц ахиулах" className="max-w-2xl">
         {modal?.type === "upgrade" && <UpgradeForm options={planOptions.upgrades} balance={balance} onDone={close} />}
       </Modal>
-      <Modal open={modal?.type === "downgrade"} onClose={close} title="Багц бууруулах">
+      <Modal open={modal?.type === "downgrade"} onClose={close} title="Багц бууруулах" className="max-w-2xl">
         {modal?.type === "downgrade" && (
-          <DowngradeForm options={planOptions.downgrades} expiresAt={subscription?.expiresAt} onDone={close} />
+          <DowngradeForm options={planOptions.downgrades} expiresAt={subscription?.expiresAt} balance={balance} onDone={close} />
         )}
       </Modal>
       <Modal open={Boolean(payment)} onClose={close} title="Төлбөр төлөх" className="max-w-2xl">
