@@ -12,9 +12,9 @@ import PricingCards from "./_components/pricing-cards";
 // Нэвтрээгүй хэрэглэгчийн нүүр хуудас (вэбсайт). Нэвтэрсэн хэрэглэгчийг proxy
 // эрхийнх нь үндсэн хуудас руу шилжүүлдэг тул энд session шалгахгүй.
 
-// Гэрээний загвар. public/files/verdecx-contract.docx-г шинэ файлаар сольж хуулахад вэбсайтаас
+// Гэрээний загвар (PDF). public/files/verdecx-contract.pdf-г шинэ файлаар сольж хуулахад вэбсайтаас
 // шинэ гэрээ татагдана (нэр нь ижил байх ёстой).
-const CONTRACT_FILE = "/files/verdecx-contract.docx";
+const CONTRACT_FILE = "/files/verdecx-contract.pdf";
 
 const NAV = [
   { href: "#features", label: "Үйлчилгээ" },
@@ -488,7 +488,7 @@ const Footer = () => (
         <Link href="/guide" className="hover:text-slate-900">
           Гарын авлага
         </Link>
-        {/* public/files/verdecx-contract.docx-г сольж хуулахад шинэ гэрээ татагдана */}
+        {/* public/files/verdecx-contract.pdf-г сольж хуулахад шинэ гэрээ татагдана */}
         <a href={CONTRACT_FILE} download className="hover:text-slate-900">
           Гэрээний загвар татах
         </a>
