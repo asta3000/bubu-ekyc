@@ -14,9 +14,13 @@ export async function PUT(request) {
   if (invalid) return invalid;
 
   const before = await getOrganizationMatching(organization.id);
-  // Анх системийнхийг сонгож хадгалахад өөрийн утгыг системийнхээс хуулна
-  const config = data.config ?? (before.updatedAt ? undefined : before.own);
-  await saveOrganizationMatching(organization.id, { useOwn: data.useOwn, config }, session.user.id);
+  // Системийнх рүү буцахад (config-гүй) өөрийн хадгалсан утгууд хэвээр; анх хадгалж байгаа бол
+  // өөрийн утгыг системийнхээс хуулна (before.own)
+  await saveOrganizationMatching(
+    organization.id,
+    { useOwn: data.useOwn, config: data.config, initialConfig: before.own },
+    session.user.id,
+  );
   await logAudit({
     action: "organization.matching",
     actor: session.user,

@@ -43,10 +43,12 @@ export async function getOrganizationMatching(organizationId) {
 
 // Байгууллага өөрийнхийгөө (useOwn) сонгосон бол хадгалсан утгууд нь, эс бөгөөс системийн утгууд
 // хадгалагдана. Системийнх рүү буцахад өөрийн утгууд устахгүй (идэвхгүй хэвээр).
-export const saveOrganizationMatching = (organizationId, { useOwn, config }, userId) =>
+// config өгөөгүй бол (системийнх рүү буцах) хадгалсан утгууд хэвээр. Prisma upsert бичлэг байсан ч
+// create-ийг шалгадаг тул шинээр үүсгэх утгыг (initialConfig) үргэлж өгнө.
+export const saveOrganizationMatching = (organizationId, { useOwn, config, initialConfig }, userId) =>
   prisma.organizationMatchingSetting.upsert({
     where: { organizationId },
-    create: { organizationId, useOwn, config, updatedById: userId },
+    create: { organizationId, useOwn, config: config ?? initialConfig, updatedById: userId },
     update: { useOwn, ...(config && { config }), updatedById: userId },
   });
 
