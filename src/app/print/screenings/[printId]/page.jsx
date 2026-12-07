@@ -67,12 +67,12 @@ const Signature = ({ title, name }) => (
 );
 
 const PrintContent = async ({ params }) => {
-  const { session, organization, accessError } = await requireOrganizationPage();
+  const { organization, accessError } = await requireOrganizationPage();
   if (accessError) return <AccessDenied error={accessError} />;
 
   const { printId } = await params;
   // Өөр байгууллагын тулгалтын хэвлэлтийг харуулахгүй
-  const print = await loadPrint({ id: printId, screening: organizationScope(session, organization) });
+  const print = await loadPrint({ id: printId, screening: organizationScope(organization) });
   const match = print && printMatch(print);
   if (!match) notFound();
 

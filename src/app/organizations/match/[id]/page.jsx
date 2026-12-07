@@ -17,12 +17,12 @@ export const metadata = { title: "Тулгалтын үр дүн" };
 
 // Хадгалагдсан тулгалт: тухайн үед хайсан утга, олдсон тохирлын хуулбар
 const MatchDetailPage = async ({ params }) => {
-  const { session, organization, accessError } = await requireOrganizationPage();
+  const { organization, accessError } = await requireOrganizationPage();
   if (accessError) return <AccessDenied error={accessError} />;
 
   const { id } = await params;
   const screening = await prisma.screening.findFirst({
-    where: { id, ...organizationScope(session, organization) },
+    where: { id, ...organizationScope(organization) },
     include: {
       user: { select: { firstName: true, lastName: true } },
       organization: { select: { name: true } },

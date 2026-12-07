@@ -27,7 +27,7 @@ export async function POST(request, ctx) {
 
   const { id } = await ctx.params;
   const verification = await prisma.identityVerification.findFirst({
-    where: { id, ...organizationScope(session, organization) },
+    where: { id, ...organizationScope(organization) },
     select: { id: true },
   });
   if (!verification) return Response.json({ error: "Баталгаажуулалт олдсонгүй" }, { status: 404 });

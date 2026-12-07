@@ -20,12 +20,12 @@ const PAGE = {
 const HISTORY_LIMIT = 30;
 
 const VerificationsPage = async () => {
-  const { session, organization, accessError } = await requireOrganizationPage();
+  const { organization, accessError } = await requireOrganizationPage();
   if (accessError) return <AccessDenied {...PAGE} error={accessError} />;
 
-  const isAdmin = session.user.role === "ADMIN";
+  // Бүх эрх (системийн админ ч) зөвхөн өөрийн байгууллагынхыг харна
   const verifications = await prisma.identityVerification.findMany({
-    where: organizationScope(session, organization),
+    where: organizationScope(organization),
     orderBy: { createdAt: "desc" },
     take: HISTORY_LIMIT,
     select: {
@@ -37,11 +37,10 @@ const VerificationsPage = async () => {
       faceMatchScore: true,
       createdAt: true,
       user: { select: { firstName: true, lastName: true } },
-      organization: { select: { name: true } },
     },
   });
 
-  const headers = ["Огноо", "Нэр", "Баримт", "Нүүр тулгалт", "Төлөв", "Шалгасан", ...(isAdmin ? ["Байгууллага"] : [])];
+  const headers = ["Огноо", "Нэр", "Баримт", "Нүүр тулгалт", "Төлөв", "Шалгасан"];
   return (
     <>
       <PageTitle {...PAGE} />
@@ -73,9 +72,7 @@ const VerificationsPage = async () => {
                 </Cell>
                 <Cell className="whitespace-nowrap text-gray-600">
                   {personName(item.user)}
-                </Cell>
-                {isAdmin && <Cell className="text-gray-600">{item.organization?.name ?? "—"}</Cell>}
-              </tr>
+                </Cell>              </tr>
             ))}
           </Table>
         )}

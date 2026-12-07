@@ -52,6 +52,7 @@ export async function requireOrgAdminApi() {
   return { session, organization: access.organization };
 }
 
-// Түүх (тулгалт, баталгаажуулалт): админ бүгдийг, байгууллагын хэрэглэгч өөрийн байгууллагынхыг харна
-export const organizationScope = (session, organization) =>
-  session.user.role === "ADMIN" ? {} : { organizationId: organization.id };
+// Хориг тулгалт, иргэний баталгаажуулалтын түүх, үр дүн, хэвлэлт: бүх эрх (системийн админ ч)
+// зөвхөн өөрийн байгууллагынхыг харна. Байгууллагагүй админ байгууллагагүйгээр хийсэн
+// (organizationId null) бичлэгүүдийг харна.
+export const organizationScope = (organization) => ({ organizationId: organization?.id ?? null });

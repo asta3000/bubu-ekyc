@@ -67,7 +67,7 @@ const MatchPage = async ({ searchParams }) => {
     allowedSources(session, organization).then(sourceStats),
     isAdmin ? [] : customSourceStats(organization.id),
     prisma.screening.findMany({
-      where: organizationScope(session, organization),
+      where: organizationScope(organization),
       orderBy: { createdAt: "desc" },
       take: HISTORY_LIMIT,
       select: {
@@ -102,9 +102,10 @@ const MatchPage = async ({ searchParams }) => {
       />
       <div className="space-y-3">
         <h2 className="text-base font-semibold">
-          {isAdmin ? "Тулгалтын түүх" : `${organization.name} — тулгалтын түүх`}
+          {/* Бүх эрх зөвхөн өөрийн байгууллагынхыг харна (organizationScope) */}
+          {organization ? `${organization.name} — тулгалтын түүх` : "Тулгалтын түүх"}
         </h2>
-        <MatchHistory screenings={screenings} showOrganization={isAdmin} />
+        <MatchHistory screenings={screenings} />
       </div>
     </>
   );

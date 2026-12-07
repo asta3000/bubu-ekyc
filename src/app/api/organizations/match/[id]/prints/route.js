@@ -17,7 +17,7 @@ export async function POST(request, ctx) {
 
   const { id } = await ctx.params;
   const screening = await prisma.screening.findFirst({
-    where: { id, ...organizationScope(session, organization) },
+    where: { id, ...organizationScope(organization) },
     select: { id: true, name: true, identifier: true, results: true },
   });
   if (!screening) return notFound("Тулгалт олдсонгүй");
