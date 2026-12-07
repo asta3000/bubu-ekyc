@@ -53,11 +53,20 @@ export const saveOrganizationMatching = (organizationId, { useOwn, config, initi
   });
 
 // Тулгалтад ашиглах тохиргоо. Байгууллага өөрийнхийгөө сонгосон бол түүний утгууд (утгагүй үгс
-// системийнх), эс бөгөөс системийнх. Буцаах: { config, source }
+// системийнх), эс бөгөөс системийнх. lockThreshold: тулгалт бүрт тохиргооны анхны босгыг хатуу
+// ашиглах (ажилтан өөрчлөхгүй) эсэх. Байгууллага системийнхийг ашиглаж байвал үргэлж түгжээтэй,
+// өөрийнхийг ашиглаж байвал өөрийн тохиргооны "Босгыг түгжих"-ээс хамаарна. Байгууллагагүй
+// (системийн админ) бол түгжихгүй. Буцаах: { config, source, lockThreshold }
 export async function resolveMatchingConfig(organizationId) {
-  if (!organizationId) return { config: await getMatchingConfig(), source: MATCHING_SOURCES.SYSTEM };
+  if (!organizationId) {
+    return { config: await getMatchingConfig(), source: MATCHING_SOURCES.SYSTEM, lockThreshold: false };
+  }
   const { useOwn, own, system } = await getOrganizationMatching(organizationId);
   return useOwn
-    ? { config: { ...system, ...own }, source: MATCHING_SOURCES.ORGANIZATION }
-    : { config: system, source: MATCHING_SOURCES.SYSTEM };
+    ? { config: { ...system, ...own }, source: MATCHING_SOURCES.ORGANIZATION, lockThreshold: Boolean(own.lockThreshold) }
+    : { config: system, source: MATCHING_SOURCES.SYSTEM, lockThreshold: true };
 }
+
+// Тулгалтад ашиглах босго: түгжсэн бол тохиргооны анхны босго, эс бөгөөс хэрэглэгчийн сонгосон
+export const effectiveThreshold = (matching, requested) =>
+  matching.lockThreshold ? matching.config.defaultThreshold : requested;

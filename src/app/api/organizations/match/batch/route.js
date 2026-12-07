@@ -15,7 +15,7 @@ import { formatMoney } from "@/lib/format";
 import { requireOrganizationApi } from "@/lib/organization-access";
 import { BATCH_MAX_SIZE, parseBatchFile } from "@/lib/screening/batch";
 import { findMatches, withEntryDetails } from "@/lib/screening/matcher";
-import { MATCHING_SOURCE_LABELS, pickMatchingValues, resolveMatchingConfig } from "@/lib/screening/matching-settings";
+import { MATCHING_SOURCE_LABELS, effectiveThreshold, pickMatchingValues, resolveMatchingConfig } from "@/lib/screening/matching-settings";
 import { fieldErrors, matchSchema, nameOrIdentifier } from "@/lib/validations";
 import { logAudit } from "@/lib/audit/log";
 
@@ -95,6 +95,8 @@ export async function POST(request) {
   // Байгууллагын сонгосон онооны тохиргоо (бүх мөрөнд нэг)
   const matching = await resolveMatchingConfig(organization?.id);
   const matchingValues = pickMatchingValues(matching.config);
+  // Байгууллага босгыг түгжсэн бол хүсэлтийн босгыг үл тооцно
+  options.data.threshold = effectiveThreshold(matching, options.data.threshold);
   let next = 0;
 
   const screen = async ({ row, query }) => {

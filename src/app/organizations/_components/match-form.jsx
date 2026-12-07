@@ -73,8 +73,17 @@ const MatchProgress = ({ value }) => (
 // Харилцагчийн мэдээллээр хоригийн жагсаалттай тулгана.
 // countries: [{ value, label }], sources: [{ key, name, count, updatedAt, locked }],
 // defaults: URL-аас ирсэн анхны утга { name, birthDate, subjectType }
-// defaultThreshold: админы онооны тохиргооны анхны босго
-const MatchForm = ({ countries, sources, defaults = {}, defaultThreshold = 85 }) => {
+// defaultThreshold: онооны тохиргооны анхны босго. thresholdLocked: түгжээтэй бол ажилтан өөрчлөхгүй
+// (системийн тохиргоотой үед үргэлж; сервер ч мөн түгжсэн босгыг ашиглана).
+// matchingSource: SYSTEM | ORGANIZATION — түгжсэн тохиргооны эх үүсвэрийг харуулна
+const MatchFormBody = ({
+  countries,
+  sources,
+  defaults = {},
+  defaultThreshold = 85,
+  thresholdLocked = false,
+  matchingSource = "SYSTEM",
+}) => {
   const router = useRouter();
   const [mode, setMode] = useState("single");
   const [subjectType, setSubjectType] = useState(defaults.subjectType ?? "INDIVIDUAL");
@@ -113,8 +122,25 @@ const MatchForm = ({ countries, sources, defaults = {}, defaultThreshold = 85 })
   };
 
   const isIndividual = subjectType === "INDIVIDUAL";
-  const thresholdSelect = (
+  // key: тохиргоо (босго, түгжээ) өөрчлөгдвөл анхны утгаа шинээр авна
+  const thresholdSelect = thresholdLocked ? (
+    <div key={`locked:${defaultThreshold}`} className="space-y-1">
+      {/* Идэвхгүй select form-д орохгүй тул утгыг нууц талбараар илгээнэ */}
+      <input type="hidden" name="threshold" value={defaultThreshold} />
+      <Select
+        label="Тохирлын босго"
+        value={String(defaultThreshold)}
+        options={thresholdOptions(defaultThreshold)}
+        error={state.errors.threshold}
+        disabled
+      />
+      <p className="text-xs text-gray-500">
+        {matchingSource === "ORGANIZATION" ? "Байгууллагын тохиргоогоор" : "Системийн тохиргоогоор"} түгжигдсэн
+      </p>
+    </div>
+  ) : (
     <Select
+      key={`open:${defaultThreshold}`}
       label="Тохирлын босго"
       name="threshold"
       defaultValue={String(defaultThreshold)}
@@ -258,6 +284,14 @@ const MatchForm = ({ countries, sources, defaults = {}, defaultThreshold = 85 })
       {state.batch && <BatchResults {...state.batch} />}
     </div>
   );
+};
+
+// cacheComponents-ийн үед Next.js хуудсыг Activity-ээр нууж state-ийг нь хадгалдаг тул өмнөх
+// оролт, үр дүн, хуучин босго буцаж ороход үлдэж байсан. Шинээр орох (push/replace) бүрт form-ыг
+// reset хийнэ; browser back/forward-д хадгална. URL-аас ирсэн анхны утга өөрчлөгдөхөд мөн.
+const MatchForm = (props) => {
+  const { bfcacheId } = useRouter();
+  return <MatchFormBody key={`${bfcacheId}:${JSON.stringify(props.defaults ?? {})}`} {...props} />;
 };
 
 export default MatchForm;

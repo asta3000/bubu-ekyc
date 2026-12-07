@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { PrimaryButton } from "@/components/Buttons";
+import { Button, PrimaryButton } from "@/components/Buttons";
 import { Card } from "@/components/Cards";
+import { Checkbox } from "@/components/Inputs";
 import { Explanation, MatchingFields, ScoreTester } from "@/components/MatchingTools";
 import { Message } from "@/components/Messages";
 import { formatDateTime } from "@/lib/format";
@@ -12,24 +13,29 @@ const MODES = [
   {
     value: false,
     label: "Системийн тохиргоог ашиглах",
-    hint: "Системийн админы тохируулсан утгаар тулгана. Систем өөрчлөгдөхөд дагаж өөрчлөгдөнө.",
+    hint: "Системийн админы тохируулсан утгаар тулгана. Систем өөрчлөгдөхөд дагаж өөрчлөгдөнө. Тулгах хуудсанд босгыг өөрчлөх боломжгүй.",
   },
   {
     value: true,
     label: "Өөрийн тохиргоог ашиглах",
-    hint: "Доорх утгуудыг байгууллагадаа тохируулж, бүх ажилтны тулгалтад ашиглана.",
+    hint: "Доорх утгуудыг байгууллагадаа тохируулж, бүх ажилтны тулгалтад ашиглана. Босгыг ажилтан өөрчлөх эсэхийг сонгоно.",
   },
 ];
 
-// Байгууллагын онооны тохиргоо. Системийнхийг сонгосон үед өөрийн утгууд идэвхгүй (disabled)
-// харагдаж, хадгалагдсан хэвээр үлдэнэ. own: өөрийн утгууд, system: системийн утгууд.
+// Өөрчлөгдсөн эсэхийг харьцуулах (хадгалаагүй lockThreshold = false)
+const comparable = (config) => JSON.stringify({ ...config, lockThreshold: Boolean(config.lockThreshold) });
+
+// Байгууллагын онооны тохиргоо. Системийнхийг сонгосон үед өөрийн утгууд харагдахгүй боловч
+// хадгалагдсан хэвээр үлдэнэ. own: өөрийн утгууд, system: системийн утгууд.
 const OrganizationMatchingSettings = ({ useOwn: savedUseOwn, own, system, updatedAt }) => {
   const [useOwn, setUseOwn] = useState(savedUseOwn);
   const [config, setConfig] = useState(own);
   const { errors, success, pending, submit } = useSubmit();
   // Тайлбар, туршилтад одоо сонгогдсон тохиргоо
-  const active = useOwn ? config : system;
-  const changed = useOwn !== savedUseOwn || (useOwn && JSON.stringify(config) !== JSON.stringify(own));
+  // (системийнхийг ашиглахад босго үргэлж түгжээтэй)
+  const active = useOwn ? config : { ...system, lockThreshold: true };
+  const changed = useOwn !== savedUseOwn || (useOwn && comparable(config) !== comparable(own));
+  const sameAsSystem = Object.keys(system).every((key) => config[key] === system[key]);
 
   const save = (event) => {
     event.preventDefault();
@@ -68,16 +74,43 @@ const OrganizationMatchingSettings = ({ useOwn: savedUseOwn, own, system, update
           </div>
           {!useOwn && (
             <p className="rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-600">
-              Системийн тохиргоо ашиглагдаж байна. Доорх өөрийн утгууд идэвхгүй бөгөөд хадгалагдсан хэвээр байна;
-              &quot;Өөрийн тохиргоог ашиглах&quot;-ыг сонговол дахин идэвхжинэ.
+              Системийн тохиргоо ашиглагдаж байна. Өөрийн утгууд хадгалагдсан хэвээр байгаа бөгөөд
+              &quot;Өөрийн тохиргоог ашиглах&quot;-ыг сонговол дахин харагдана.
             </p>
           )}
-          <MatchingFields
-            config={config}
-            onChange={(key, value) => setConfig((current) => ({ ...current, [key]: value }))}
-            errors={errors}
-            disabled={!useOwn}
-          />
+          {useOwn && (
+            <>
+              <div className="flex flex-wrap items-center gap-3">
+                {/* Form-ын утгуудыг системийнхээр солино; хадгалах хүртэл үйлчлэхгүй */}
+                <Button onClick={() => setConfig((current) => ({ ...current, ...system }))} disabled={sameAsSystem}>
+                  Системийн тохиргоог хуулах
+                </Button>
+                <span className="text-xs text-gray-500">
+                  {sameAsSystem
+                    ? "Утгууд системийнхтэй ижил байна."
+                    : "Утгуудыг системийнхээр сольно. Хадгалсны дараа үйлчилнэ."}
+                </span>
+              </div>
+              <MatchingFields
+                config={config}
+                onChange={(key, value) => setConfig((current) => ({ ...current, [key]: value }))}
+                errors={errors}
+                extras={{
+                  defaultThreshold: (
+                    <Checkbox
+                      label="Босгыг түгжих"
+                      description="Тулгах хуудсанд ажилтан босгыг өөрчлөхгүй, үргэлж энэ босгоор тулгана"
+                      checked={Boolean(config.lockThreshold)}
+                      onChange={(event) =>
+                        setConfig((current) => ({ ...current, lockThreshold: event.target.checked }))
+                      }
+                      className="pt-1"
+                    />
+                  ),
+                }}
+              />
+            </>
+          )}
           <p className="text-xs text-gray-500">
             Нэрнээс хасах утгагүй үгс (LLC, ХХК г.м.) системийн тохиргооных хэвээр ашиглагдана.
             {updatedAt && ` Сүүлд хадгалсан: ${formatDateTime(updatedAt)}.`}

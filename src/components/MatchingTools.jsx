@@ -41,7 +41,11 @@ export const Explanation = ({ config }) => (
         {config.dobMismatch}; улс таарвал +{config.countryMatch}, зөрвөл {config.countryMismatch}. Мэдээлэлгүй бол
         0. Бичиг баримтын дугаар таарвал нэрээс үл хамааран <b>100</b>. Эцсийн оноо 0-100 хооронд.
       </li>
-      <li>Эцсийн оноо тулгах үеийн босгоос (анхдагч {config.defaultThreshold}%) их буюу тэнцүү бол тохирол гэж харуулна.</li>
+      <li>
+      Эцсийн оноо тулгах үеийн босгоос (
+      {config.lockThreshold ? `түгжсэн, үргэлж ${config.defaultThreshold}%` : `анхдагч ${config.defaultThreshold}%`}) их
+      буюу тэнцүү бол тохирол гэж харуулна.
+    </li>
     </ol>
   </Card>
 );
@@ -131,8 +135,9 @@ export const ScoreTester = ({ config, url }) => {
 };
 
 
-// Онооны утгуудын талбарууд (бүлгээр). disabled: идэвхгүй (зөвхөн харах)
-export const MatchingFields = ({ config, onChange, errors = {}, disabled = false }) =>
+// Онооны утгуудын талбарууд (бүлгээр). disabled: идэвхгүй (зөвхөн харах).
+// extras: { [талбарын key]: элемент } — тухайн талбарын доор нэмж харуулна
+export const MatchingFields = ({ config, onChange, errors = {}, disabled = false, extras = {} }) =>
   MATCHING_FIELDS.map((group) => (
     <fieldset key={group.group} disabled={disabled} className="space-y-3 disabled:opacity-60">
       <legend className="text-sm font-semibold text-gray-900">{group.group}</legend>
@@ -152,6 +157,7 @@ export const MatchingFields = ({ config, onChange, errors = {}, disabled = false
               required
             />
             {field.hint && <p className="text-xs text-gray-500">{field.hint}</p>}
+            {extras[field.key]}
           </div>
         ))}
       </div>

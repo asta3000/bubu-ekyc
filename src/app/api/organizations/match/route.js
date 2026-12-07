@@ -4,7 +4,7 @@ import { allowedSources, lockedSourcesError } from "@/lib/billing/addons";
 import { UsageError, attachUsage, consumeService, refundUsage, usageErrorResponse } from "@/lib/billing/usage";
 import { requireOrganizationApi } from "@/lib/organization-access";
 import { findMatches, withEntryDetails } from "@/lib/screening/matcher";
-import { MATCHING_SOURCE_LABELS, pickMatchingValues, resolveMatchingConfig } from "@/lib/screening/matching-settings";
+import { MATCHING_SOURCE_LABELS, effectiveThreshold, pickMatchingValues, resolveMatchingConfig } from "@/lib/screening/matching-settings";
 import { matchRequestSchema } from "@/lib/validations";
 import { logAudit } from "@/lib/audit/log";
 
@@ -45,6 +45,8 @@ export async function POST(request) {
   try {
     // Байгууллага өөрийн онооны тохиргоог сонгосон бол түүгээр, эс бөгөөс системийнхээр
     const matching = await resolveMatchingConfig(organization?.id);
+    // Байгууллага босгыг түгжсэн бол хүсэлтийн босгыг үл тооцно
+    query.threshold = effectiveThreshold(matching, query.threshold);
     const results = await withEntryDetails(
       await findMatches({ ...query, organizationId: customOrganizationId, config: matching.config }),
     );

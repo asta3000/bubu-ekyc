@@ -82,8 +82,8 @@ const MatchPage = async ({ searchParams }) => {
         organization: { select: { name: true } },
       },
     }),
-    // Байгууллагын сонгосон тохиргооны анхны босго
-    resolveMatchingConfig(organization?.id).then((resolved) => resolved.config),
+    // Байгууллагын сонгосон тохиргооны анхны босго, түгжсэн эсэх
+    resolveMatchingConfig(organization?.id),
   ]);
 
   return (
@@ -96,7 +96,9 @@ const MatchPage = async ({ searchParams }) => {
         countries={countryOptions()}
         sources={[...sources, ...customSources]}
         defaults={await searchParams}
-        defaultThreshold={matching.defaultThreshold}
+        defaultThreshold={matching.config.defaultThreshold}
+        thresholdLocked={matching.lockThreshold}
+        matchingSource={matching.source}
       />
       <div className="space-y-3">
         <h2 className="text-base font-semibold">

@@ -568,7 +568,8 @@ export const matchingTestSchema = z.object({
 export const organizationMatchingSchema = z
   .object({
     useOwn: z.boolean({ error: "Сонголт буруу байна" }),
-    config: matchingValuesSchema.optional(),
+    // lockThreshold: анхны босгыг түгжих (тулгах хуудсанд ажилтан өөрчлөхгүй)
+    config: matchingValuesSchema.extend({ lockThreshold: z.boolean().optional().default(false) }).optional(),
   })
   .refine((data) => !data.useOwn || data.config, { path: ["form"], error: "Тохиргооны утгуудыг оруулна уу" });
 
